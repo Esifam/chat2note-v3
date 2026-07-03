@@ -14,6 +14,7 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
+  Trash2,
 } from "lucide-react";
 import { ContactAvatar } from "@/components/m3/avatar";
 import {
@@ -33,6 +34,7 @@ interface Props {
   contact: Contact;
   onRetry: () => void;
   onReSave: () => void;
+  onDelete: () => void;
 }
 
 function UserAvatar() {
@@ -63,7 +65,7 @@ function SendingDots() {
   );
 }
 
-export function MessageBubble({ message, contact, onRetry, onReSave }: Props) {
+export function MessageBubble({ message, contact, onRetry, onReSave, onDelete }: Props) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -185,12 +187,14 @@ export function MessageBubble({ message, contact, onRetry, onReSave }: Props) {
             <ActionBtn onClick={copy} icon={copied ? Check : Copy} label={copied ? "已复制" : "复制"} />
             <ActionBtn onClick={onReSave} icon={Save} label="重存" />
             <ActionBtn onClick={onRetry} icon={RotateCw} label="重试" />
+            <ActionBtn onClick={onDelete} icon={Trash2} label="删除" danger />
           </div>
         )}
 
         {isError && (
           <div className="flex items-center gap-1 mt-1 px-1">
             <ActionBtn onClick={onRetry} icon={RotateCw} label="重试" />
+            <ActionBtn onClick={onDelete} icon={Trash2} label="删除" danger />
           </div>
         )}
       </div>
@@ -239,16 +243,23 @@ function ActionBtn({
   onClick,
   icon: Icon,
   label,
+  danger,
 }: {
   onClick: () => void;
   icon: typeof Eye;
   label: string;
+  danger?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="state-layer inline-flex items-center gap-1 h-7 px-2 rounded-full text-[11px] text-on-surface-variant hover:text-on-surface"
+      className={cn(
+        "state-layer inline-flex items-center gap-1 h-7 px-2 rounded-full text-[11px]",
+        danger
+          ? "text-error hover:text-destructive"
+          : "text-on-surface-variant hover:text-on-surface"
+      )}
     >
       <Icon className="h-3 w-3" />
       {label}

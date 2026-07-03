@@ -21,6 +21,8 @@ import {
   Download,
   Upload,
   Hash,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { TopAppBar } from "@/components/m3/top-app-bar";
 import { Input } from "@/components/ui/input";
@@ -45,6 +47,7 @@ export function SettingsView() {
 
   const [testing, setTesting] = useState(false);
   const [hexInput, setHexInput] = useState(() => hueToHex(settings.themeHue));
+  const [jsonOpen, setJsonOpen] = useState(false);
   const native = isNativePlatform();
   const useBuiltIn = !native && settings.useBuiltIn;
   const [jsonText, setJsonText] = useState("");
@@ -228,50 +231,72 @@ export function SettingsView() {
           </Button>
         </Section>
 
-        {/* JSON config editor */}
+        {/* JSON config editor (collapsed by default) */}
         <Section icon={Braces} title="配置文件（JSON）">
-          <p className="text-xs text-on-surface-variant mb-3 px-1">
-            可直接编辑 API 配置的 JSON。字段：apiKey / baseUrl / model / maxTokens / temperature / systemPrompt。
-          </p>
-          <Textarea
-            value={jsonText}
-            onChange={(e) => setJsonText(e.target.value)}
-            onFocus={syncJson}
-            placeholder={configJson()}
-            className="rounded-xl min-h-[200px] resize-y text-[0.78rem] leading-relaxed font-mono scroll-thin"
-            spellCheck={false}
-          />
-          <div className="flex flex-wrap items-center gap-2 mt-3">
-            <Button
-              variant="ghost"
-              onClick={syncJson}
-              className="rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high"
-            >
-              <RotateCcw className="h-4 w-4" /> 读取当前
-            </Button>
-            <label className="state-layer inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high cursor-pointer text-sm font-medium">
-              <Upload className="h-4 w-4" /> 导入
-              <input
-                type="file"
-                accept="application/json,.json"
-                onChange={importJson}
-                className="hidden"
+          <button
+            type="button"
+            onClick={() => setJsonOpen((v) => !v)}
+            className="state-layer w-full flex items-center gap-2 text-sm font-medium text-on-surface py-1.5 px-1 rounded-lg"
+          >
+            {jsonOpen ? (
+              <ChevronDown className="h-4 w-4 text-on-surface-variant" />
+            ) : (
+              <ChevronRight className="h-4 w-4 text-on-surface-variant" />
+            )}
+            <span className="flex-1 text-left">
+              {jsonOpen ? "收起编辑器" : "展开编辑 API 配置 JSON"}
+            </span>
+            <span className="text-[11px] text-on-surface-variant">
+              {jsonOpen ? "" : "点此展开"}
+            </span>
+          </button>
+
+          {jsonOpen && (
+            <>
+              <p className="text-xs text-on-surface-variant mb-3 px-1">
+                可直接编辑 API 配置的 JSON。字段：apiKey / baseUrl / model / maxTokens / temperature / systemPrompt。
+              </p>
+              <Textarea
+                value={jsonText}
+                onChange={(e) => setJsonText(e.target.value)}
+                onFocus={syncJson}
+                placeholder={configJson()}
+                className="rounded-xl min-h-[200px] resize-y text-[0.78rem] leading-relaxed font-mono scroll-thin"
+                spellCheck={false}
               />
-            </label>
-            <Button
-              variant="ghost"
-              onClick={exportJson}
-              className="rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high"
-            >
-              <Download className="h-4 w-4" /> 导出
-            </Button>
-            <Button
-              onClick={applyJson}
-              className="ml-auto rounded-full bg-primary text-on-primary hover:bg-primary/90"
-            >
-              <CheckCircle2 className="h-4 w-4" /> 应用
-            </Button>
-          </div>
+              <div className="flex flex-wrap items-center gap-2 mt-3">
+                <Button
+                  variant="ghost"
+                  onClick={syncJson}
+                  className="rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high"
+                >
+                  <RotateCcw className="h-4 w-4" /> 读取当前
+                </Button>
+                <label className="state-layer inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high cursor-pointer text-sm font-medium">
+                  <Upload className="h-4 w-4" /> 导入
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={importJson}
+                    className="hidden"
+                  />
+                </label>
+                <Button
+                  variant="ghost"
+                  onClick={exportJson}
+                  className="rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high"
+                >
+                  <Download className="h-4 w-4" /> 导出
+                </Button>
+                <Button
+                  onClick={applyJson}
+                  className="ml-auto rounded-full bg-primary text-on-primary hover:bg-primary/90"
+                >
+                  <CheckCircle2 className="h-4 w-4" /> 应用
+                </Button>
+              </div>
+            </>
+          )}
         </Section>
 
         {/* Prompt */}

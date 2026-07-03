@@ -85,6 +85,7 @@ interface MojiState {
 
   sendMessage: (text: string, image?: { dataUrl: string; filename: string } | null) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
+  deleteMessagePair: (messageId: string) => Promise<void>;
   clearChat: (contactId: string) => Promise<void>;
   reSaveMd: (messageId: string) => Promise<void>;
 
@@ -422,6 +423,65 @@ export const useMoji = create<MojiState>((set, get) => ({
         ? { dataUrl: userMsg.imagePreview, filename: userMsg.imagePath }
         : null;
     await runCompletion(get, set, contact, userMsg, aiMsg, history, userMsg.content, retryImage);
+  },
+
+  deleteMessagePair: async (messageId) => {
+    const contactId = get().activeContactId;
+    if (!contactId) return;
+    const msgs = get().messagesByContact[contactId] ?? [];
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    if (idx === -1) return;
+
+    // Determine the ids to delete: the given message (assistant or user) and
+    // its paired counterpart (the immediately adjacent user/assistant message).
+    const target = msgs[idx];
+    const idsToDelete = new Set<string>([target.id]);
+    if (target.role === "assistant") {
+      // find the preceding user message
+      for (let i = idx - 1; i >= 0; i--) {
+        if (msgs[i].role === "user") {
+          idsToDelete.add(msgs[i].id);
+          break;
+        }
+      }
+    } else {
+      // user message: find the following assistant message
+      for (let i = idx + 1; i < msgs.length; i++) {
+        if (msgs[i].role === "assistant") {
+          idsToDelete.add(msgs[i].id);
+          break;
+        }
+      }
+    }
+
+    for (const id of idsToDelete) await deleteMessageId(id);
+    const next = msgs.filter((m) => !idsToDelete.has(m.id));
+    set({
+      messagesByContact: {
+        ...get().messagesByContact,
+        [contactId]: next,
+      },
+    });
+
+    // refresh contact last-message summary
+    const last = next[next.length - 1];
+    const nextContacts = get().contacts.map((c) =>
+      c.id === contactId
+        ? {
+            ...c,
+            lastMessage: last
+              ? last.role === "assistant"
+                ? "已生成笔记 · " + (last.fileName ?? "")
+                : last.content.slice(0, 40)
+              : undefined,
+            lastMessageAt: last?.createdAt,
+            messageCount: next.filter((m) => m.role === "assistant").length,
+          }
+        : c
+    );
+    const updated = nextContacts.find((c) => c.id === contactId);
+    if (updated) await persistContact(updated);
+    set({ contacts: nextContacts });
   },
 
   clearChat: async (contactId) => {

@@ -64,6 +64,7 @@ export function ChatView() {
   const setActiveTab = useMoji((s) => s.setActiveTab);
   const sendMessage = useMoji((s) => s.sendMessage);
   const retryMessage = useMoji((s) => s.retryMessage);
+  const deleteMessagePair = useMoji((s) => s.deleteMessagePair);
   const reSaveMd = useMoji((s) => s.reSaveMd);
   const clearChat = useMoji((s) => s.clearChat);
   const rebindFolder = useMoji((s) => s.rebindFolder);
@@ -75,6 +76,10 @@ export function ChatView() {
   const [text, setText] = useState("");
   const [editing, setEditing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    role: "user" | "assistant";
+  } | null>(null);
   const [pendingImage, setPendingImage] = useState<{
     dataUrl: string;
     filename: string;
@@ -361,6 +366,9 @@ export function ChatView() {
                             void reSaveMd(m.id);
                             toast({ title: "已重新保存到文件夹" });
                           }}
+                          onDelete={() => {
+                            setDeleteTarget({ id: m.id, role: m.role });
+                          }}
                         />
                       </div>
                     );
@@ -453,6 +461,34 @@ export function ChatView() {
               }}
             >
               清空
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(v) => !v && setDeleteTarget(null)}
+      >
+        <AlertDialogContent className="rounded-2xl max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除这条消息？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget?.role === "assistant"
+                ? "将同时删除这条 AI 笔记回复与对应的用户提问，已写入文件夹的 Markdown 文件不会被删除。"
+                : "将同时删除这条提问与对应的 AI 笔记回复，已写入文件夹的 Markdown 文件不会被删除。"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-full">取消</AlertDialogCancel>
+            <AlertDialogAction
+              className="rounded-full bg-destructive text-white hover:bg-destructive/90"
+              onClick={() => {
+                if (deleteTarget) void deleteMessagePair(deleteTarget.id);
+                setDeleteTarget(null);
+              }}
+            >
+              删除
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

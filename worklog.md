@@ -105,3 +105,16 @@ Stage Summary:
 - 全部 7 项需求实现并验证（图片 vision 用真实截图端到端跑通；合成 PNG 被模型拒属正常）。
 - APK：bun run apk:build 一键构建同步；Android Studio 打开 android/ 即可 Build APK。
 - 安卓分享/文字选中接入为原生 intent-filter + Capacitor 插件，已内置无需额外配置。
+
+---
+Task ID: rev-4
+Agent: Z.ai Code (main)
+Task: AI 回复消息加重试旁的删除按钮（删除该回复+对应提问）；设置 JSON 编辑器默认折叠。
+
+Work Log:
+- 删除按钮：store 新增 deleteMessagePair(messageId)——定位消息，按角色找配对(assistant→前一条 user；user→后一条 assistant)，IDB 删除两者，更新本地消息列表与联系人 lastMessage；message-bubble Props 加 onDelete + ActionBtn 支持 danger 样式(红)，在成功行与错误行的"重试"旁加"删除"按钮；chat-view 加 deleteTarget 状态 + AlertDialog 二次确认，onDelete 传入。
+- JSON 编辑器折叠：settings 加 jsonOpen 状态(默认 false)，Section 内加可点击标题行(展开/收起)，textarea 与按钮组仅在 jsonOpen 时渲染。
+- 验证：lint 通过；Agent Browser——设置 JSON 区默认显示"展开编辑 API 配置 JSON 点此展开"无 textarea，点击展开显示编辑器+按钮，再点收起；聊天发送消息后 AI 回复操作栏出现"删除"按钮(重试右侧)，点击弹确认框，确认后用户消息与 AI 回复一并删除、回到空状态。
+
+Stage Summary:
+- 两项需求完成并验证。
