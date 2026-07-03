@@ -9,7 +9,6 @@ import {
   Save,
   Eye,
   Copy,
-  Download,
   Check,
   AlertTriangle,
   FileText,
@@ -27,7 +26,6 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Message, Contact } from "@/lib/types";
-import { downloadMd } from "@/lib/fileSystem";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -169,11 +167,6 @@ export function MessageBubble({ message, contact, onRetry, onReSave }: Props) {
             )}
             <ActionBtn onClick={() => setPreviewOpen(true)} icon={Eye} label="查看" />
             <ActionBtn onClick={copy} icon={copied ? Check : Copy} label={copied ? "已复制" : "复制"} />
-            <ActionBtn
-              onClick={() => downloadMd(message.fileName || "note.md", message.content)}
-              icon={Download}
-              label="下载"
-            />
             <ActionBtn onClick={onReSave} icon={Save} label="重存" />
             <ActionBtn onClick={onRetry} icon={RotateCw} label="重试" />
           </div>
@@ -212,11 +205,11 @@ export function MessageBubble({ message, contact, onRetry, onReSave }: Props) {
             <DialogClose asChild>
               <Button
                 className="rounded-full bg-primary text-on-primary hover:bg-primary/90"
-                onClick={() =>
-                  downloadMd(message.fileName || "note.md", message.content)
-                }
+                onClick={() => {
+                  onReSave();
+                }}
               >
-                <Download className="h-4 w-4" /> 下载
+                <Save className="h-4 w-4" /> 保存到文件夹
               </Button>
             </DialogClose>
           </DialogFooter>

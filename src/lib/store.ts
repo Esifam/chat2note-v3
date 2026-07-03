@@ -5,12 +5,14 @@ import { v4 as uuid } from "uuid";
 import {
   Contact,
   Message,
+  MessageSearchHit,
   Settings,
   TabKey,
   DEFAULT_SETTINGS,
   AVATAR_EMOJIS,
   AVATAR_HUES,
 } from "./types";
+import { applyThemeColor } from "./theme";
 import {
   idbGetAll,
   idbPut,
@@ -70,17 +72,20 @@ interface MojiState {
     name: string;
     emoji: string;
     fileAddress: string;
-    pickFolder: boolean;
+    dirHandle: FileSystemDirectoryHandle | null;
     makeDefault: boolean;
   }) => Promise<Contact>;
   deleteContact: (id: string) => Promise<void>;
   setDefaultContact: (id: string) => Promise<void>;
   rebindFolder: (id: string) => Promise<boolean>;
+  bindFolderForActive: () => Promise<boolean>;
 
   sendMessage: (text: string) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   clearChat: (contactId: string) => Promise<void>;
   reSaveMd: (messageId: string) => Promise<void>;
+
+  searchMessages: (query: string) => Promise<MessageSearchHit[]>;
 
   saveSettings: (s: Partial<Settings>) => Promise<void>;
   applyTheme: () => void;
@@ -163,13 +168,10 @@ export const useMoji = create<MojiState>((set, get) => ({
     let hasDirHandle = false;
     let fileAddress = input.fileAddress?.trim() || input.name.trim();
 
-    if (input.pickFolder) {
-      const handle = await pickDirectory();
-      if (handle) {
-        await setDirHandle(id, handle);
-        hasDirHandle = true;
-        fileAddress = handle.name || fileAddress;
-      }
+    if (input.dirHandle) {
+      await setDirHandle(id, input.dirHandle);
+      hasDirHandle = true;
+      fileAddress = input.dirHandle.name || fileAddress;
     }
 
     const contacts = get().contacts;
@@ -368,9 +370,38 @@ export const useMoji = create<MojiState>((set, get) => ({
     get().applyTheme();
   },
 
+  bindFolderForActive: async () => {
+    const id = get().activeContactId;
+    if (!id) return false;
+    return get().rebindFolder(id);
+  },
+
+  searchMessages: async (query) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const all = await idbGetAll<Message>(STORES.messages);
+    const contacts = get().contacts;
+    const hits: MessageSearchHit[] = [];
+    for (const m of all) {
+      if (!m.content) continue;
+      const idx = m.content.toLowerCase().indexOf(q);
+      if (idx === -1) continue;
+      const contact = contacts.find((c) => c.id === m.contactId);
+      if (!contact) continue;
+      const start = Math.max(0, idx - 30);
+      const end = Math.min(m.content.length, idx + q.length + 40);
+      let snippet = m.content.slice(start, end).replace(/\s+/g, " ").trim();
+      if (start > 0) snippet = "…" + snippet;
+      if (end < m.content.length) snippet = snippet + "…";
+      hits.push({ message: m, contact, snippet });
+    }
+    hits.sort((a, b) => b.message.createdAt - a.message.createdAt);
+    return hits;
+  },
+
   applyTheme: () => {
     if (typeof document === "undefined") return;
-    const theme = get().settings.theme;
+    const { theme, themeHue } = get().settings;
     const root = document.documentElement;
     const sysDark =
       typeof window !== "undefined" &&
@@ -378,6 +409,7 @@ export const useMoji = create<MojiState>((set, get) => ({
       window.matchMedia("(prefers-color-scheme: dark)").matches;
     const dark = theme === "dark" || (theme === "system" && sysDark);
     root.classList.toggle("dark", dark);
+    applyThemeColor(themeHue ?? 150, dark);
   },
 }));
 

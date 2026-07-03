@@ -9,6 +9,9 @@ import {
   Star,
   MessageSquarePlus,
   UserPlus,
+  ChevronDown,
+  FolderCheck,
+  AlertCircle,
 } from "lucide-react";
 import { TopAppBar } from "@/components/m3/top-app-bar";
 import { ContactAvatar } from "@/components/m3/avatar";
@@ -32,7 +35,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useMoji } from "@/lib/store";
 import { useToast } from "@/hooks/use-toast";
+import { fsSupported } from "@/lib/fileSystem";
 import type { Message } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const EMPTY_MESSAGES: Message[] = [];
 
@@ -65,9 +70,11 @@ export function ChatView() {
   const { toast } = useToast();
 
   const [text, setText] = useState("");
+  const [editing, setEditing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const taRef = useRef<HTMLTextAreaElement>(null);
+  const smallTaRef = useRef<HTMLTextAreaElement>(null);
+  const editTaRef = useRef<HTMLTextAreaElement>(null);
 
   const contact = useMemo(
     () => contacts.find((c) => c.id === activeContactId) ?? null,
@@ -80,13 +87,14 @@ export function ChatView() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, sending]);
 
-  // autosize textarea
+  // autosize the small textarea only when not in edit mode
   useEffect(() => {
-    const ta = taRef.current;
+    if (editing) return;
+    const ta = smallTaRef.current;
     if (!ta) return;
     ta.style.height = "auto";
     ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
-  }, [text]);
+  }, [text, editing]);
 
   if (!contact) {
     return (
@@ -112,18 +120,36 @@ export function ChatView() {
     );
   }
 
-  const handleSend = () => {
+  const doSend = () => {
     const t = text.trim();
     if (!t || sending) return;
     setText("");
+    setEditing(false);
     void sendMessage(t);
   };
 
-  const handleKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleSmallKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      doSend();
     }
+  };
+
+  const handleEditKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // In edit mode, Enter inserts newline; Ctrl/Cmd+Enter sends.
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      doSend();
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setEditing(false);
+    }
+  };
+
+  const bindFolder = async () => {
+    const ok = await rebindFolder(contact.id);
+    toast({ title: ok ? "已绑定文件夹" : "已取消" });
   };
 
   return (
@@ -154,12 +180,7 @@ export function ChatView() {
                   <Star className="h-4 w-4" /> 设为默认联系人
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem
-                onClick={async () => {
-                  const ok = await rebindFolder(contact.id);
-                  toast({ title: ok ? "已重新绑定文件夹" : "已取消" });
-                }}
-              >
+              <DropdownMenuItem onClick={() => void bindFolder()}>
                 <FolderOpen className="h-4 w-4" /> 重新绑定文件夹
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -209,7 +230,7 @@ export function ChatView() {
                       onRetry={() => void retryMessage(m.id)}
                       onReSave={() => {
                         void reSaveMd(m.id);
-                        toast({ title: "已重新保存" });
+                        toast({ title: "已重新保存到文件夹" });
                       }}
                     />
                   </div>
@@ -219,29 +240,103 @@ export function ChatView() {
           )}
         </div>
 
-        {/* input bar */}
-        <div className="shrink-0 bg-surface-container border-t border-outline-variant/40 px-2 py-2">
-          <div className="flex items-end gap-2">
+        {/* folder-bound banner */}
+        {!contact.hasDirHandle && (
+          <div className="shrink-0 mx-2 mb-1 rounded-xl bg-tertiary-container/70 px-3 py-2 flex items-center gap-2">
+            {fsSupported() ? (
+              <>
+                <AlertCircle className="h-4 w-4 text-on-tertiary-container shrink-0" />
+                <span className="text-xs text-on-tertiary-container flex-1 min-w-0">
+                  未绑定文件夹，笔记将无法自动保存
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void bindFolder()}
+                  className="state-layer shrink-0 text-xs font-semibold text-on-tertiary-container bg-tertiary/20 rounded-full px-3 py-1"
+                >
+                  绑定
+                </button>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="h-4 w-4 text-on-tertiary-container shrink-0" />
+                <span className="text-xs text-on-tertiary-container flex-1 min-w-0">
+                  当前浏览器不支持文件夹写入，将以下载方式保存
+                </span>
+              </>
+            )}
+          </div>
+        )}
+        {contact.hasDirHandle && (
+          <div className="shrink-0 mx-2 mb-1 rounded-xl bg-primary-container/40 px-3 py-1.5 flex items-center gap-2">
+            <FolderCheck className="h-3.5 w-3.5 text-on-primary-container shrink-0" />
+            <span className="text-[11px] text-on-primary-container truncate flex-1">
+              已绑定 · {contact.fileAddress} · 笔记自动保存
+            </span>
+          </div>
+        )}
+
+        {/* Input area: collapsed (single-line) or expanded (upper-half editor) */}
+        {editing ? (
+          <div className="shrink-0 h-1/2 bg-surface-container border-t border-outline-variant/60 flex flex-col">
+            {/* editor toolbar */}
+            <div className="h-12 px-2 flex items-center gap-1 border-b border-outline-variant/40">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setEditing(false)}
+                className="state-layer h-9 px-3 rounded-full flex items-center gap-1 text-sm text-on-surface-variant"
+              >
+                <ChevronDown className="h-4 w-4" /> 收起
+              </button>
+              <span className="flex-1 text-center text-xs text-on-surface-variant">
+                编辑中 · {text.length} 字 · Ctrl+Enter 发送
+              </span>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={doSend}
+                disabled={!text.trim() || sending}
+                className="state-layer h-9 px-4 rounded-full flex items-center gap-1.5 text-sm font-semibold bg-primary text-on-primary disabled:opacity-40"
+              >
+                <Send className="h-4 w-4" /> 发送
+              </button>
+            </div>
             <textarea
-              ref={taRef}
+              ref={editTaRef}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={handleKey}
-              rows={1}
-              placeholder="输入内容，回车发送，Shift+回车换行"
-              className="flex-1 min-w-0 resize-none rounded-2xl bg-surface-container-high text-on-surface placeholder:text-on-surface-variant px-3.5 py-2.5 text-[0.9rem] leading-relaxed outline-none border border-transparent focus:border-primary/40 max-h-[120px] scroll-thin"
+              onKeyDown={handleEditKey}
+              autoFocus
+              placeholder="在此编辑长文本，Ctrl+Enter 发送，Esc 收起…"
+              className="flex-1 min-h-0 resize-none bg-transparent text-on-surface placeholder:text-on-surface-variant px-4 py-3 text-[0.95rem] leading-relaxed outline-none scroll-thin"
             />
-            <button
-              type="button"
-              onClick={handleSend}
-              disabled={!text.trim() || sending}
-              aria-label="发送"
-              className="state-layer h-10 w-10 rounded-full flex items-center justify-center bg-primary text-on-primary disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-            >
-              <Send className="h-5 w-5" />
-            </button>
           </div>
-        </div>
+        ) : (
+          <div className="shrink-0 bg-surface-container border-t border-outline-variant/40 px-2 py-2">
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={smallTaRef}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={handleSmallKey}
+                onFocus={() => setEditing(true)}
+                rows={1}
+                placeholder="输入内容，点击展开编辑…"
+                className="flex-1 min-w-0 resize-none rounded-2xl bg-surface-container-high text-on-surface placeholder:text-on-surface-variant px-3.5 py-2.5 text-[0.9rem] leading-relaxed outline-none border border-transparent focus:border-primary/40 max-h-[120px] scroll-thin"
+              />
+              <button
+                type="button"
+                onClick={doSend}
+                disabled={!text.trim() || sending}
+                aria-label="发送"
+                className="state-layer h-10 w-10 rounded-full flex items-center justify-center bg-primary text-on-primary disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              >
+                <Send className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>

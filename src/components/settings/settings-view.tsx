@@ -27,6 +27,7 @@ import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { useMoji } from "@/lib/store";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/types";
+import { THEME_PRESETS, hexToHue, hueToHex } from "@/lib/theme";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -227,6 +228,70 @@ export function SettingsView() {
               icon={Monitor}
               label="跟随系统"
             />
+          </div>
+        </Section>
+
+        {/* Theme color */}
+        <Section icon={Palette} title="主题色">
+          <p className="text-xs text-on-surface-variant mb-3 px-1">
+            选择一个预设或自定义颜色，整个应用的强调色（按钮、图标、已选状态）会随之变化。
+          </p>
+          <div className="grid grid-cols-4 gap-2 mb-3">
+            {THEME_PRESETS.map((p) => {
+              const active = Math.round(settings.themeHue) === p.hue;
+              return (
+                <button
+                  key={p.hue}
+                  type="button"
+                  onClick={() => saveSettings({ themeHue: p.hue })}
+                  className={cn(
+                    "flex flex-col items-center gap-1.5 py-2.5 rounded-2xl state-layer border-2",
+                    active
+                      ? "border-primary bg-primary-container/40"
+                      : "border-transparent bg-surface-container"
+                  )}
+                >
+                  <span
+                    className="h-7 w-7 rounded-full ring-1 ring-black/10"
+                    style={{ background: p.swatch }}
+                  />
+                  <span
+                    className={cn(
+                      "text-[11px] font-medium",
+                      active ? "text-on-surface" : "text-on-surface-variant"
+                    )}
+                  >
+                    {p.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-3 rounded-2xl bg-surface-container p-3">
+            <label
+              className="relative h-10 w-10 rounded-full overflow-hidden ring-1 ring-black/10 shrink-0 cursor-pointer"
+              style={{ background: hueToHex(settings.themeHue) }}
+            >
+              <input
+                type="color"
+                value={hueToHex(settings.themeHue)}
+                onChange={(e) => saveSettings({ themeHue: hexToHue(e.target.value) })}
+                className="absolute inset-0 opacity-0 cursor-pointer"
+                aria-label="自定义颜色"
+              />
+            </label>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-medium text-on-surface">自定义颜色</div>
+              <p className="text-xs text-on-surface-variant mt-0.5">
+                点击左侧色块选取任意颜色 · 当前色相 {Math.round(settings.themeHue)}°
+              </p>
+            </div>
+            <span
+              className="text-xs font-mono text-on-surface-variant bg-surface-container-high rounded-full px-2.5 py-1"
+            >
+              {hueToHex(settings.themeHue).toUpperCase()}
+            </span>
           </div>
         </Section>
 

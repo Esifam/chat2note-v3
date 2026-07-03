@@ -23,3 +23,20 @@ Stage Summary:
 - 关键决策：APK 不可行 → PWA；内置模型默认开启开箱即用，可切自定义 OpenAI 兼容接口；文件夹写入用 File System Access API + 下载兜底。
 - 已验证功能：联系人/地址管理、微信式聊天、AI→MD 生成与保存、Prompt/模型/Key/主题设置、搜索。
 - 截图：address-preview.png / chat-preview.png / dark-preview.png。
+
+---
+Task ID: rev-1
+Agent: Z.ai Code (main)
+Task: 4 项改动：1) 聊天输入框点击后展开占上半屏编辑；2) 绑定本地文件夹并自动保存 md（非聊天内下载）；3) 搜索含聊天记录文本；4) 自定义主题色。
+
+Work Log:
+- 输入框改造：chat-view 新增 editing 状态，聚焦小输入框 → 切换为 h-1/2 大编辑器（顶部工具栏：收起 / 字数 / 发送），Ctrl+Enter 发送、Esc 收起；保留小模式回车发送。
+- 文件夹绑定强化：add-contact-dialog 重做为"点击选择本地文件夹"大卡片（点击即调 pickDirectory，显示文件夹名），store.addContact 改为接收 dirHandle；chat-view 顶部加绑定状态横幅（未绑定→"绑定"按钮；已绑定→文件夹名）；移除消息气泡"下载"按钮，预览弹窗改为"保存到文件夹"。trySaveMd 逻辑不变（有 handle 写文件夹，无则下载兜底）。
+- 统一搜索：store 新增 searchMessages（遍历全部消息按内容匹配+生成 snippet）；address-view 搜索结果分"联系人""聊天记录"两段，记录项含联系人/时间/snippet 高亮，点击跳转聊天。
+- 自定义主题色：新增 lib/theme.ts（applyThemeColor 由 hue 生成完整 M3 调色板 + hexToHue/hueToHex + 7 预设）；Settings 新增"主题色"区（预设色卡 + <input type=color> 自定义），Settings 加 themeHue 字段，applyTheme 调 applyThemeColor 实时换色。
+- 自检：ESLint 通过；Agent Browser 验证——添加对话框文件夹卡片显示"点击选择本地文件夹"、未绑定横幅+绑定按钮、聚焦输入框展开半屏编辑器、Ctrl+Enter 发送成功生成笔记、搜索"番茄"返回聊天记录 2 条含高亮、点击跳转聊天、主题色切"珊瑚红"后 --primary 变为 oklch(0.52 0.13 25)、切回微信绿 oklch(0.52 0.13 150)；消息气泡无"下载"按钮。
+
+Stage Summary:
+- 4 项需求全部实现并端到端验证通过。
+- 文件夹写入依赖 File System Access API（Chromium 内核），预览 iframe 内可能受限，已加横幅与提示引导用户用 Chrome/Edge 打开；未绑定时仍自动下载兜底以防丢失。
+- 主题色为 hue 驱动的完整 M3 调色板，预设 + 任意自定义颜色实时生效。

@@ -14,10 +14,16 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Folder, FolderCheck, Sparkles } from "lucide-react";
+import {
+  FolderCheck,
+  Sparkles,
+  FolderOpen,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
 import { useMoji } from "@/lib/store";
 import { AVATAR_EMOJIS } from "@/lib/types";
-import { fsSupported } from "@/lib/fileSystem";
+import { fsSupported, pickDirectory } from "@/lib/fileSystem";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -33,15 +39,33 @@ export function AddContactDialog({ open, onOpenChange }: Props) {
   const [name, setName] = useState("");
   const [emoji, setEmoji] = useState(AVATAR_EMOJIS[0]);
   const [fileAddress, setFileAddress] = useState("");
-  const [pickFolder, setPickFolder] = useState(true);
+  const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [makeDefault, setMakeDefault] = useState(false);
 
   const reset = () => {
     setName("");
     setEmoji(AVATAR_EMOJIS[0]);
     setFileAddress("");
-    setPickFolder(true);
+    setDirHandle(null);
     setMakeDefault(false);
+  };
+
+  const handlePickFolder = async () => {
+    try {
+      const handle = await pickDirectory();
+      if (handle) {
+        setDirHandle(handle);
+        if (!fileAddress) setFileAddress(handle.name);
+        toast({ title: "已选择文件夹", description: handle.name });
+      }
+    } catch (e) {
+      toast({
+        title: "选择文件夹失败",
+        description:
+          e instanceof Error ? e.message : "请在浏览器中打开本应用后再选择文件夹。",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleSave = async () => {
@@ -54,14 +78,14 @@ export function AddContactDialog({ open, onOpenChange }: Props) {
         name,
         emoji,
         fileAddress,
-        pickFolder,
+        dirHandle,
         makeDefault,
       });
       toast({
         title: "已添加地址",
         description: c.hasDirHandle
-          ? `已绑定文件夹：${c.fileAddress}`
-          : "未绑定文件夹，将使用下载方式保存",
+          ? `已绑定文件夹：${c.fileAddress}，笔记将自动保存`
+          : "未绑定文件夹，请点击聊天页横幅绑定",
       });
       reset();
       onOpenChange(false);
@@ -73,6 +97,8 @@ export function AddContactDialog({ open, onOpenChange }: Props) {
       });
     }
   };
+
+  const supported = fsSupported();
 
   return (
     <Dialog
@@ -129,51 +155,79 @@ export function AddContactDialog({ open, onOpenChange }: Props) {
             </ScrollArea>
           </div>
 
+          {/* Folder binding — prominent */}
           <div className="space-y-1.5">
-            <Label htmlFor="file-addr">文件地址（可选标签）</Label>
+            <Label>本地文件地址</Label>
+            <button
+              type="button"
+              onClick={handlePickFolder}
+              disabled={!supported}
+              className={cn(
+                "w-full flex items-center gap-3 rounded-2xl border-2 border-dashed p-4 text-left state-layer transition-colors",
+                dirHandle
+                  ? "border-primary bg-primary-container/40"
+                  : "border-outline-variant bg-surface-container hover:border-primary/50",
+                !supported && "opacity-60 cursor-not-allowed"
+              )}
+            >
+              <div
+                className={cn(
+                  "h-11 w-11 rounded-xl flex items-center justify-center shrink-0",
+                  dirHandle
+                    ? "bg-primary text-on-primary"
+                    : "bg-surface-container-high text-on-surface-variant"
+                )}
+              >
+                {dirHandle ? (
+                  <FolderCheck className="h-6 w-6" />
+                ) : (
+                  <FolderOpen className="h-6 w-6" />
+                )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold text-on-surface truncate">
+                  {dirHandle ? dirHandle.name : "点击选择本地文件夹"}
+                </div>
+                <div className="text-xs text-on-surface-variant mt-0.5">
+                  {dirHandle
+                    ? "笔记将自动保存到此处（适合 Obsidian 库）"
+                    : supported
+                      ? "每条消息生成的 Markdown 会自动写入该文件夹"
+                      : "当前浏览器不支持，请用 Chrome/Edge 打开"}
+                </div>
+              </div>
+              {dirHandle && (
+                <CheckCircle2 className="h-5 w-5 text-primary shrink-0" />
+              )}
+            </button>
+            {!supported && (
+              <p className="flex items-start gap-1.5 text-[11px] text-on-surface-variant mt-1">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                文件夹写入需 Chromium 内核浏览器（Chrome/Edge），iOS Safari 暂不支持。
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="file-addr">地址标签（可选）</Label>
             <Input
               id="file-addr"
               value={fileAddress}
               onChange={(e) => setFileAddress(e.target.value)}
-              placeholder="仅作显示标签，如：读书笔记"
+              placeholder="仅作显示标签，默认使用文件夹名"
               className="rounded-xl"
             />
           </div>
 
-          <div className="rounded-xl bg-surface-container p-3 space-y-3">
-            <label className="flex items-start gap-3 cursor-pointer">
-              <Switch
-                checked={pickFolder}
-                onCheckedChange={setPickFolder}
-                disabled={!fsSupported()}
-              />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5 text-sm font-medium text-on-surface">
-                  {pickFolder ? (
-                    <FolderCheck className="h-4 w-4 text-primary" />
-                  ) : (
-                    <Folder className="h-4 w-4 text-on-surface-variant" />
-                  )}
-                  绑定本地文件夹
-                </div>
-                <p className="text-xs text-on-surface-variant mt-0.5">
-                  {fsSupported()
-                    ? "保存时将 Markdown 笔记写入你选择的文件夹（适合 Obsidian 库）。"
-                    : "当前浏览器不支持文件夹选择，将使用下载方式保存。"}
-                </p>
-              </div>
-            </label>
-
-            <label className="flex items-start gap-3 cursor-pointer">
-              <Switch checked={makeDefault} onCheckedChange={setMakeDefault} />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium text-on-surface">设为默认联系人</div>
-                <p className="text-xs text-on-surface-variant mt-0.5">
-                  点击底部「聊天」标签时直接打开此联系人。
-                </p>
-              </div>
-            </label>
-          </div>
+          <label className="flex items-start gap-3 cursor-pointer rounded-xl bg-surface-container p-3">
+            <Switch checked={makeDefault} onCheckedChange={setMakeDefault} />
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-medium text-on-surface">设为默认联系人</div>
+              <p className="text-xs text-on-surface-variant mt-0.5">
+                点击底部「聊天」标签时直接打开此联系人。
+              </p>
+            </div>
+          </label>
         </div>
 
         <DialogFooter className="gap-2">

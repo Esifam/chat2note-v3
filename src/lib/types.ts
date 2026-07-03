@@ -36,6 +36,7 @@ export interface Settings {
   systemPrompt: string;
   temperature: number;
   theme: "light" | "dark" | "system";
+  themeHue: number; // 0-360, primary color hue for M3 palette
 }
 
 export type TabKey = "address" | "chat" | "settings";
@@ -58,7 +59,14 @@ export const DEFAULT_SETTINGS: Settings = {
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   temperature: 0.6,
   theme: "system",
+  themeHue: 150,
 };
+
+export interface MessageSearchHit {
+  message: Message;
+  contact: Contact;
+  snippet: string;
+}
 
 export const AVATAR_EMOJIS = [
   "📒", "📓", "📔", "📕", "📗", "📘", "📙", "📚",
