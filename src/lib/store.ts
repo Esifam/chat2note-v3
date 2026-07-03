@@ -1,0 +1,500 @@
+"use client";
+
+import { create } from "zustand";
+import { v4 as uuid } from "uuid";
+import {
+  Contact,
+  Message,
+  Settings,
+  TabKey,
+  DEFAULT_SETTINGS,
+  AVATAR_EMOJIS,
+  AVATAR_HUES,
+} from "./types";
+import {
+  idbGetAll,
+  idbPut,
+  idbDelete,
+  idbGetByIndex,
+  idbGet,
+  STORES,
+} from "./idb";
+import {
+  buildMdFilename,
+  downloadMd,
+  getDirHandle,
+  pickDirectory,
+  removeDirHandle,
+  saveMdToDir,
+  setDirHandle,
+} from "./fileSystem";
+
+const SETTINGS_KEY = "app-settings";
+
+async function persistContact(c: Contact) {
+  await idbPut(STORES.contacts, c);
+}
+async function persistMessage(m: Message) {
+  await idbPut(STORES.messages, m);
+}
+async function deleteMessageId(id: string) {
+  await idbDelete(STORES.messages, id);
+}
+
+interface ChatRequestMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface MojiState {
+  hydrated: boolean;
+  activeTab: TabKey;
+  activeContactId: string | null;
+  searchQuery: string;
+
+  contacts: Contact[];
+  messagesByContact: Record<string, Message[]>;
+  settings: Settings;
+
+  sending: boolean;
+
+  hydrate: () => Promise<void>;
+  loadMessages: (contactId: string) => Promise<void>;
+
+  setActiveTab: (t: TabKey) => void;
+  setSearchQuery: (q: string) => void;
+  openContact: (id: string) => void;
+  openDefaultChat: () => void;
+
+  addContact: (input: {
+    name: string;
+    emoji: string;
+    fileAddress: string;
+    pickFolder: boolean;
+    makeDefault: boolean;
+  }) => Promise<Contact>;
+  deleteContact: (id: string) => Promise<void>;
+  setDefaultContact: (id: string) => Promise<void>;
+  rebindFolder: (id: string) => Promise<boolean>;
+
+  sendMessage: (text: string) => Promise<void>;
+  retryMessage: (messageId: string) => Promise<void>;
+  clearChat: (contactId: string) => Promise<void>;
+  reSaveMd: (messageId: string) => Promise<void>;
+
+  saveSettings: (s: Partial<Settings>) => Promise<void>;
+  applyTheme: () => void;
+}
+
+export const useMoji = create<MojiState>((set, get) => ({
+  hydrated: false,
+  activeTab: "address",
+  activeContactId: null,
+  searchQuery: "",
+  contacts: [],
+  messagesByContact: {},
+  settings: DEFAULT_SETTINGS,
+  sending: false,
+
+  hydrate: async () => {
+    if (get().hydrated) return;
+    try {
+      const [contacts, settingsRaw] = await Promise.all([
+        idbGetAll<Contact>(STORES.contacts),
+        idbGet<Settings>(STORES.settings, SETTINGS_KEY),
+      ]);
+      const settings = settingsRaw ?? DEFAULT_SETTINGS;
+
+      let list = contacts.sort((a, b) => b.createdAt - a.createdAt);
+      if (list.length > 0 && !list.some((c) => c.isDefault)) {
+        list = list.map((c, i) => (i === 0 ? { ...c, isDefault: true } : c));
+        await persistContact(list[0]);
+      }
+
+      set({
+        contacts: list,
+        settings,
+        activeContactId: list.find((c) => c.isDefault)?.id ?? list[0]?.id ?? null,
+        hydrated: true,
+      });
+      get().applyTheme();
+    } catch (e) {
+      console.error("hydrate failed", e);
+      set({ hydrated: true });
+      get().applyTheme();
+    }
+  },
+
+  loadMessages: async (contactId) => {
+    try {
+      const msgs = await idbGetByIndex<Message>(STORES.messages, "contactId", contactId);
+      msgs.sort((a, b) => a.createdAt - b.createdAt);
+      set({
+        messagesByContact: {
+          ...get().messagesByContact,
+          [contactId]: msgs,
+        },
+      });
+    } catch (e) {
+      console.error("loadMessages failed", e);
+    }
+  },
+
+  setActiveTab: (t) => set({ activeTab: t }),
+  setSearchQuery: (q) => set({ searchQuery: q }),
+
+  openContact: (id) => {
+    set({ activeContactId: id, activeTab: "chat", searchQuery: "" });
+    void get().loadMessages(id);
+  },
+
+  openDefaultChat: () => {
+    const def = get().contacts.find((c) => c.isDefault) ?? get().contacts[0];
+    if (def) {
+      set({ activeContactId: def.id, activeTab: "chat" });
+      void get().loadMessages(def.id);
+    } else {
+      set({ activeTab: "chat" });
+    }
+  },
+
+  addContact: async (input) => {
+    const id = uuid();
+    let hasDirHandle = false;
+    let fileAddress = input.fileAddress?.trim() || input.name.trim();
+
+    if (input.pickFolder) {
+      const handle = await pickDirectory();
+      if (handle) {
+        await setDirHandle(id, handle);
+        hasDirHandle = true;
+        fileAddress = handle.name || fileAddress;
+      }
+    }
+
+    const contacts = get().contacts;
+    const isFirst = contacts.length === 0;
+    const isDefault = input.makeDefault || isFirst;
+
+    const contact: Contact = {
+      id,
+      name: input.name.trim(),
+      emoji:
+        input.emoji || AVATAR_EMOJIS[Math.floor(Math.random() * AVATAR_EMOJIS.length)],
+      color: String(AVATAR_HUES[Math.floor(Math.random() * AVATAR_HUES.length)]),
+      fileAddress,
+      hasDirHandle,
+      isDefault,
+      createdAt: Date.now(),
+      messageCount: 0,
+    };
+
+    await persistContact(contact);
+
+    let nextContacts = [...contacts, contact];
+    if (isDefault) {
+      for (const c of contacts) {
+        if (c.isDefault && c.id !== id) {
+          const updated = { ...c, isDefault: false };
+          await persistContact(updated);
+        }
+      }
+      nextContacts = nextContacts.map((c) => ({ ...c, isDefault: c.id === id }));
+    }
+    set({ contacts: nextContacts });
+    return contact;
+  },
+
+  deleteContact: async (id) => {
+    const msgs = get().messagesByContact[id] ?? [];
+    for (const m of msgs) await deleteMessageId(m.id);
+    await idbDelete(STORES.contacts, id);
+    await removeDirHandle(id);
+
+    let next = get().contacts.filter((c) => c.id !== id);
+    if (!next.some((c) => c.isDefault) && next.length > 0) {
+      next = next.map((c, i) => (i === 0 ? { ...c, isDefault: true } : c));
+      await persistContact(next[0]);
+    }
+    const nextMsgs = { ...get().messagesByContact };
+    delete nextMsgs[id];
+    set({
+      contacts: next,
+      messagesByContact: nextMsgs,
+      activeContactId:
+        get().activeContactId === id
+          ? next.find((c) => c.isDefault)?.id ?? next[0]?.id ?? null
+          : get().activeContactId,
+    });
+  },
+
+  setDefaultContact: async (id) => {
+    const contacts = get().contacts;
+    const next = contacts.map((c) => ({ ...c, isDefault: c.id === id }));
+    for (const c of next) await persistContact(c);
+    set({ contacts: next });
+  },
+
+  rebindFolder: async (id) => {
+    const handle = await pickDirectory();
+    if (!handle) return false;
+    await setDirHandle(id, handle);
+    const next = get().contacts.map((c) =>
+      c.id === id
+        ? { ...c, hasDirHandle: true, fileAddress: handle.name || c.fileAddress }
+        : c
+    );
+    const updated = next.find((c) => c.id === id);
+    if (updated) await persistContact(updated);
+    set({ contacts: next });
+    return true;
+  },
+
+  sendMessage: async (text) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const contactId = get().activeContactId;
+    if (!contactId) return;
+    const contact = get().contacts.find((c) => c.id === contactId);
+    if (!contact) return;
+    if (get().sending) return;
+
+    const userMsg: Message = {
+      id: uuid(),
+      contactId,
+      role: "user",
+      content: trimmed,
+      status: "done",
+      createdAt: Date.now(),
+    };
+    const aiMsg: Message = {
+      id: uuid(),
+      contactId,
+      role: "assistant",
+      content: "",
+      status: "sending",
+      createdAt: Date.now() + 1,
+    };
+
+    const prev = get().messagesByContact[contactId] ?? [];
+    set({
+      messagesByContact: {
+        ...get().messagesByContact,
+        [contactId]: [...prev, userMsg, aiMsg],
+      },
+      sending: true,
+    });
+    await persistMessage(userMsg);
+    await persistMessage(aiMsg);
+
+    const history: ChatRequestMessage[] = [...prev]
+      .filter((m) => m.role === "user" || (m.role === "assistant" && m.content))
+      .slice(-10)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    await runCompletion(get, set, contact, userMsg, aiMsg, history, trimmed);
+  },
+
+  retryMessage: async (messageId) => {
+    const contactId = get().activeContactId;
+    if (!contactId) return;
+    const contact = get().contacts.find((c) => c.id === contactId);
+    if (!contact) return;
+    const msgs = get().messagesByContact[contactId] ?? [];
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    if (idx === -1) return;
+    const aiMsg = msgs[idx];
+    let userMsg: Message | undefined;
+    for (let i = idx - 1; i >= 0; i--) {
+      if (msgs[i].role === "user") {
+        userMsg = msgs[i];
+        break;
+      }
+    }
+    if (!userMsg) return;
+    if (get().sending) return;
+
+    const history: ChatRequestMessage[] = msgs
+      .slice(0, idx)
+      .filter((m) => m.role === "user" || (m.role === "assistant" && m.content))
+      .slice(-10)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    set({
+      messagesByContact: {
+        ...get().messagesByContact,
+        [contactId]: msgs.map((m) =>
+          m.id === aiMsg.id ? { ...m, status: "sending", content: "", error: undefined } : m
+        ),
+      },
+      sending: true,
+    });
+    await persistMessage({ ...aiMsg, status: "sending", content: "", error: undefined });
+    await runCompletion(get, set, contact, userMsg, aiMsg, history, userMsg.content);
+  },
+
+  clearChat: async (contactId) => {
+    const msgs = get().messagesByContact[contactId] ?? [];
+    for (const m of msgs) await deleteMessageId(m.id);
+    const nextContacts = get().contacts.map((c) =>
+      c.id === contactId
+        ? { ...c, lastMessage: undefined, lastMessageAt: undefined, messageCount: 0 }
+        : c
+    );
+    const c = nextContacts.find((c) => c.id === contactId);
+    if (c) await persistContact(c);
+    set({
+      messagesByContact: { ...get().messagesByContact, [contactId]: [] },
+      contacts: nextContacts,
+    });
+  },
+
+  reSaveMd: async (messageId) => {
+    const contactId = get().activeContactId;
+    if (!contactId) return;
+    const contact = get().contacts.find((c) => c.id === contactId);
+    if (!contact) return;
+    const msgs = get().messagesByContact[contactId] ?? [];
+    const msg = msgs.find((m) => m.id === messageId);
+    if (!msg || msg.role !== "assistant" || !msg.content) return;
+    const filename = msg.fileName || buildMdFilename(contact.name, msg.createdAt);
+    await trySaveMd(contact, filename, msg.content, set, get, msg);
+  },
+
+  saveSettings: async (s) => {
+    const next = { ...get().settings, ...s };
+    await idbPut(STORES.settings, next, SETTINGS_KEY);
+    set({ settings: next });
+    get().applyTheme();
+  },
+
+  applyTheme: () => {
+    if (typeof document === "undefined") return;
+    const theme = get().settings.theme;
+    const root = document.documentElement;
+    const sysDark =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const dark = theme === "dark" || (theme === "system" && sysDark);
+    root.classList.toggle("dark", dark);
+  },
+}));
+
+// --- completion + save helpers ---
+
+async function runCompletion(
+  get: () => MojiState,
+  set: (partial: Partial<MojiState>) => void,
+  contact: Contact,
+  userMsg: Message,
+  aiMsg: Message,
+  history: ChatRequestMessage[],
+  currentText: string
+) {
+  const settings = get().settings;
+  const cid = contact.id;
+
+  const patchAi = (patch: Partial<Message>) => {
+    set({
+      messagesByContact: {
+        ...get().messagesByContact,
+        [cid]: (get().messagesByContact[cid] ?? []).map((m) =>
+          m.id === aiMsg.id ? { ...m, ...patch } : m
+        ),
+      },
+    });
+  };
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: currentText,
+        history,
+        systemPrompt: settings.systemPrompt,
+        useBuiltIn: settings.useBuiltIn,
+        apiKey: settings.apiKey,
+        baseUrl: settings.baseUrl,
+        model: settings.model,
+        temperature: settings.temperature,
+        contactName: contact.name,
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      throw new Error(errText || `请求失败 (${res.status})`);
+    }
+    const data = (await res.json()) as { content?: string; error?: string };
+    if (data.error) throw new Error(data.error);
+    const content = (data.content ?? "").trim();
+    if (!content) throw new Error("AI 返回为空");
+
+    const filename = buildMdFilename(contact.name, aiMsg.createdAt);
+    const updatedAi: Message = {
+      ...aiMsg,
+      content,
+      status: "done",
+      fileName: filename,
+      saved: false,
+      error: undefined,
+    };
+    patchAi({ content, status: "done", fileName: filename, saved: false, error: undefined });
+    await persistMessage(updatedAi);
+
+    await trySaveMd(contact, filename, content, set, get, updatedAi);
+
+    const updatedContact: Contact = {
+      ...contact,
+      lastMessage: "已生成笔记 · " + filename,
+      lastMessageAt: Date.now(),
+      messageCount: (contact.messageCount ?? 0) + 1,
+    };
+    await persistContact(updatedContact);
+    set({ contacts: get().contacts.map((c) => (c.id === contact.id ? updatedContact : c)) });
+  } catch (e) {
+    const err = e instanceof Error ? e.message : String(e);
+    const updatedAi: Message = { ...aiMsg, status: "error", error: err };
+    patchAi({ status: "error", error: err });
+    await persistMessage(updatedAi);
+  } finally {
+    set({ sending: false });
+  }
+}
+
+async function trySaveMd(
+  contact: Contact,
+  filename: string,
+  content: string,
+  set: (partial: Partial<MojiState>) => void,
+  get: () => MojiState,
+  msg: Message
+) {
+  const cid = contact.id;
+  let saved = false;
+  try {
+    const handle = await getDirHandle(cid);
+    if (handle) {
+      await saveMdToDir(handle, filename, content);
+      saved = true;
+    } else {
+      downloadMd(filename, content);
+      saved = true;
+    }
+  } catch (e) {
+    console.warn("save md failed", e);
+    saved = false;
+  }
+
+  const updated: Message = { ...msg, saved };
+  await persistMessage(updated);
+  set({
+    messagesByContact: {
+      ...get().messagesByContact,
+      [cid]: (get().messagesByContact[cid] ?? []).map((m) =>
+        m.id === msg.id ? updated : m
+      ),
+    },
+  });
+}
