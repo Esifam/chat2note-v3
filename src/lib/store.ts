@@ -27,6 +27,7 @@ import {
   getDirHandle,
   pickDirectory,
   removeDirHandle,
+  saveImageToDir,
   saveMdToDir,
   setDirHandle,
 } from "./fileSystem";
@@ -82,10 +83,14 @@ interface MojiState {
   rebindFolder: (id: string) => Promise<boolean>;
   bindFolderForActive: () => Promise<boolean>;
 
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (text: string, image?: { dataUrl: string; filename: string } | null) => Promise<void>;
   retryMessage: (messageId: string) => Promise<void>;
   clearChat: (contactId: string) => Promise<void>;
   reSaveMd: (messageId: string) => Promise<void>;
+
+  pendingShare: { text?: string; imageDataUrl?: string } | null;
+  consumePendingShare: () => void;
+  checkShareIntent: () => Promise<void>;
 
   searchMessages: (query: string) => Promise<MessageSearchHit[]>;
 
@@ -102,6 +107,7 @@ export const useMoji = create<MojiState>((set, get) => ({
   messagesByContact: {},
   settings: DEFAULT_SETTINGS,
   sending: false,
+  pendingShare: null,
 
   hydrate: async () => {
     if (get().hydrated) return;
@@ -110,7 +116,12 @@ export const useMoji = create<MojiState>((set, get) => ({
         idbGetAll<Contact>(STORES.contacts),
         idbGet<Settings>(STORES.settings, SETTINGS_KEY),
       ]);
-      const settings = settingsRaw ?? DEFAULT_SETTINGS;
+      let settings = settingsRaw ?? DEFAULT_SETTINGS;
+      // On native, force-off the built-in model (no server available).
+      if (isNativePlatform() && settings.useBuiltIn) {
+        settings = { ...settings, useBuiltIn: false };
+        await idbPut(STORES.settings, settings, SETTINGS_KEY);
+      }
 
       let list = contacts.sort((a, b) => b.createdAt - a.createdAt);
       if (list.length > 0 && !list.some((c) => c.isDefault)) {
@@ -125,11 +136,34 @@ export const useMoji = create<MojiState>((set, get) => ({
         hydrated: true,
       });
       get().applyTheme();
+
+      // On native, check for a shared payload (image/text) from the launch intent.
+      void get().checkShareIntent();
     } catch (e) {
       console.error("hydrate failed", e);
       set({ hydrated: true });
       get().applyTheme();
     }
+  },
+
+  checkShareIntent: async () => {
+    if (!isNativePlatform()) return;
+    const { getLaunchIntent } = await import("./app-intent");
+    const intent = await getLaunchIntent();
+    if (!intent) return;
+    if (!intent.text && !intent.image) return;
+    // Open default contact's chat.
+    const def = get().contacts.find((c) => c.isDefault) ?? get().contacts[0];
+    if (def) {
+      set({ activeContactId: def.id, activeTab: "chat" });
+      void get().loadMessages(def.id);
+    }
+    set({
+      pendingShare: {
+        text: intent.text ?? undefined,
+        imageDataUrl: intent.image?.dataUrl,
+      },
+    });
   },
 
   loadMessages: async (contactId) => {
@@ -274,14 +308,30 @@ export const useMoji = create<MojiState>((set, get) => ({
     return get().rebindFolder(id);
   },
 
-  sendMessage: async (text) => {
+  sendMessage: async (text, image) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed && !image) return;
     const contactId = get().activeContactId;
     if (!contactId) return;
     const contact = get().contacts.find((c) => c.id === contactId);
     if (!contact) return;
     if (get().sending) return;
+
+    // Save the image (if any) to the contact's folder.
+    let imagePath: string | undefined;
+    let imagePreview: string | undefined;
+    if (image) {
+      try {
+        const handle = await getDirHandle(contactId, contact.name);
+        if (handle) {
+          await saveImageToDir(handle, image.filename, image.dataUrl);
+          imagePath = image.filename;
+          imagePreview = image.dataUrl;
+        }
+      } catch (e) {
+        console.warn("save image failed", e);
+      }
+    }
 
     const userMsg: Message = {
       id: uuid(),
@@ -290,6 +340,8 @@ export const useMoji = create<MojiState>((set, get) => ({
       content: trimmed,
       status: "done",
       createdAt: Date.now(),
+      imagePath,
+      imagePreview,
     };
     const aiMsg: Message = {
       id: uuid(),
@@ -316,8 +368,19 @@ export const useMoji = create<MojiState>((set, get) => ({
       .slice(-10)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    await runCompletion(get, set, contact, userMsg, aiMsg, history, trimmed);
+    await runCompletion(
+      get,
+      set,
+      contact,
+      userMsg,
+      aiMsg,
+      history,
+      trimmed,
+      image ? { dataUrl: image.dataUrl, filename: image.filename } : null
+    );
   },
+
+  consumePendingShare: () => set({ pendingShare: null }),
 
   retryMessage: async (messageId) => {
     const contactId = get().activeContactId;
@@ -354,7 +417,11 @@ export const useMoji = create<MojiState>((set, get) => ({
       sending: true,
     });
     await persistMessage({ ...aiMsg, status: "sending", content: "", error: undefined });
-    await runCompletion(get, set, contact, userMsg, aiMsg, history, userMsg.content);
+    const retryImage =
+      userMsg.imagePreview && userMsg.imagePath
+        ? { dataUrl: userMsg.imagePreview, filename: userMsg.imagePath }
+        : null;
+    await runCompletion(get, set, contact, userMsg, aiMsg, history, userMsg.content, retryImage);
   },
 
   clearChat: async (contactId) => {
@@ -438,7 +505,8 @@ async function runCompletion(
   userMsg: Message,
   aiMsg: Message,
   history: ChatRequestMessage[],
-  currentText: string
+  currentText: string,
+  image: { dataUrl: string; filename: string } | null
 ) {
   const settings = get().settings;
   const cid = contact.id;
@@ -472,6 +540,8 @@ async function runCompletion(
         baseUrl: settings.baseUrl,
         model: settings.model,
         temperature: settings.temperature,
+        maxTokens: settings.maxTokens,
+        image,
       });
     } else {
       const res = await fetch("/api/chat", {
@@ -485,8 +555,10 @@ async function runCompletion(
           apiKey: settings.apiKey,
           baseUrl: settings.baseUrl,
           model: settings.model,
+          maxTokens: settings.maxTokens,
           temperature: settings.temperature,
           contactName: contact.name,
+          image,
         }),
       });
       if (!res.ok) {

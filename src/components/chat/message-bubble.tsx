@@ -84,11 +84,27 @@ export function MessageBubble({ message, contact, onRetry, onReSave }: Props) {
     return (
       <div className="flex items-start gap-2 justify-end px-3 py-1.5">
         <div className="max-w-[78%]">
-          <div className="bg-primary-container text-on-primary-container rounded-2xl rounded-br-md px-3.5 py-2.5 shadow-sm">
-            <p className="text-[0.9rem] leading-relaxed whitespace-pre-wrap break-words">
-              {message.content}
-            </p>
-          </div>
+          {message.imagePreview && (
+            <div className="mb-1 flex justify-end">
+              <img
+                src={message.imagePreview}
+                alt={message.imagePath ?? "图片"}
+                className="block max-h-60 max-w-full rounded-2xl rounded-br-md object-contain bg-surface-container-high shadow-sm"
+              />
+            </div>
+          )}
+          {message.content && (
+            <div className="bg-primary-container text-on-primary-container rounded-2xl rounded-br-md px-3.5 py-2.5 shadow-sm">
+              <p className="text-[0.9rem] leading-relaxed whitespace-pre-wrap break-words">
+                {message.content}
+              </p>
+            </div>
+          )}
+          {message.imagePath && !message.content && (
+            <span className="block text-right text-[11px] text-on-surface-variant mt-0.5 pr-1">
+              {message.imagePath}
+            </span>
+          )}
         </div>
         <UserAvatar />
       </div>

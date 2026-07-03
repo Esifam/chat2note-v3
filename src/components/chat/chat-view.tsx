@@ -12,6 +12,8 @@ import {
   ChevronDown,
   FolderCheck,
   AlertCircle,
+  ImagePlus,
+  X,
 } from "lucide-react";
 import { TopAppBar } from "@/components/m3/top-app-bar";
 import { ContactAvatar } from "@/components/m3/avatar";
@@ -67,10 +69,17 @@ export function ChatView() {
   const rebindFolder = useMoji((s) => s.rebindFolder);
   const setDefaultContact = useMoji((s) => s.setDefaultContact);
   const { toast } = useToast();
+  const pendingShare = useMoji((s) => s.pendingShare);
+  const consumePendingShare = useMoji((s) => s.consumePendingShare);
 
   const [text, setText] = useState("");
   const [editing, setEditing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [pendingImage, setPendingImage] = useState<{
+    dataUrl: string;
+    filename: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const smallTaRef = useRef<HTMLTextAreaElement>(null);
   const editTaRef = useRef<HTMLTextAreaElement>(null);
@@ -94,6 +103,60 @@ export function ChatView() {
     ta.style.height = "auto";
     ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
   }, [text, editing]);
+
+  // Consume a shared payload (from Android share / text selection) once.
+  const shareConsumedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingShare) return;
+    // Dedupe by a signature so we only consume once per payload.
+    const sig = `${pendingShare.text ?? ""}|${pendingShare.imageDataUrl ? "img" : ""}`;
+    if (shareConsumedRef.current === sig) return;
+    shareConsumedRef.current = sig;
+    if (pendingShare.text) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setText(pendingShare.text);
+      setEditing(true);
+    }
+    if (pendingShare.imageDataUrl) {
+      setPendingImage({
+        dataUrl: pendingShare.imageDataUrl,
+        filename: `shared-${Date.now()}.png`,
+      });
+      setEditing(true);
+    }
+    consumePendingShare();
+  }, [pendingShare, consumePendingShare]);
+
+  const pickImage = () => fileInputRef.current?.click();
+
+  const onImageChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast({ title: "请选择图片文件", variant: "destructive" });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? "");
+      const ext = file.type.includes("png")
+        ? ".png"
+        : file.type.includes("jpeg") || file.type.includes("jpg")
+          ? ".jpg"
+          : file.type.includes("webp")
+            ? ".webp"
+            : file.type.includes("gif")
+              ? ".gif"
+              : ".png";
+      setPendingImage({
+        dataUrl,
+        filename: `pick-${Date.now()}${ext}`,
+      });
+      setEditing(true);
+    };
+    reader.readAsDataURL(file);
+  };
 
   if (!contact) {
     return (
@@ -121,10 +184,13 @@ export function ChatView() {
 
   const doSend = () => {
     const t = text.trim();
-    if (!t || sending) return;
+    if (!t && !pendingImage) return;
+    if (sending) return;
+    const img = pendingImage;
     setText("");
     setEditing(false);
-    void sendMessage(t);
+    setPendingImage(null);
+    void sendMessage(t, img);
   };
 
   const handleSmallKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -204,6 +270,13 @@ export function ChatView() {
       />
 
       <div className="flex-1 min-h-0 flex flex-col bg-surface-dim/40">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={onImageChosen}
+          className="hidden"
+        />
         {editing ? (
           // Expanded editor: fills the entire area below the top app bar.
           <div className="flex-1 min-h-0 bg-surface-container flex flex-col">
@@ -220,13 +293,26 @@ export function ChatView() {
               </span>
               <button
                 type="button"
+                onClick={pickImage}
+                aria-label="添加图片"
+                className="state-layer h-9 w-9 rounded-full flex items-center justify-center text-on-surface-variant"
+              >
+                <ImagePlus className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
                 onClick={doSend}
-                disabled={!text.trim() || sending}
+                disabled={(!text.trim() && !pendingImage) || sending}
                 className="state-layer h-9 px-4 rounded-full flex items-center gap-1.5 text-sm font-semibold bg-primary text-on-primary disabled:opacity-40"
               >
                 <Send className="h-4 w-4" /> 发送
               </button>
             </div>
+            {pendingImage && (
+              <div className="px-3 pt-3">
+                <ImagePreview image={pendingImage.dataUrl} onRemove={() => setPendingImage(null)} />
+              </div>
+            )}
             <textarea
               ref={editTaRef}
               value={text}
@@ -310,7 +396,20 @@ export function ChatView() {
 
             {/* collapsed single-line input */}
             <div className="shrink-0 bg-surface-container border-t border-outline-variant/40 px-2 py-2">
+              {pendingImage && (
+                <div className="mb-2">
+                  <ImagePreview image={pendingImage.dataUrl} onRemove={() => setPendingImage(null)} />
+                </div>
+              )}
               <div className="flex items-end gap-2">
+                <button
+                  type="button"
+                  onClick={pickImage}
+                  aria-label="添加图片"
+                  className="state-layer h-10 w-10 rounded-full flex items-center justify-center text-on-surface-variant shrink-0"
+                >
+                  <ImagePlus className="h-5 w-5" />
+                </button>
                 <textarea
                   ref={smallTaRef}
                   value={text}
@@ -324,7 +423,7 @@ export function ChatView() {
                 <button
                   type="button"
                   onClick={doSend}
-                  disabled={!text.trim() || sending}
+                  disabled={(!text.trim() && !pendingImage) || sending}
                   aria-label="发送"
                   className="state-layer h-10 w-10 rounded-full flex items-center justify-center bg-primary text-on-primary disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                 >
@@ -359,5 +458,25 @@ export function ChatView() {
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function ImagePreview({ image, onRemove }: { image: string; onRemove: () => void }) {
+  return (
+    <div className="relative inline-block rounded-xl overflow-hidden border border-outline-variant/60">
+      <img
+        src={image}
+        alt="待发送图片"
+        className="block max-h-40 max-w-full object-contain bg-surface-container-high"
+      />
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="移除图片"
+        className="absolute top-1 right-1 h-7 w-7 rounded-full bg-scrim/70 text-white flex items-center justify-center"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
   );
 }

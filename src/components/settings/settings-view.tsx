@@ -17,6 +17,10 @@ import {
   Sun,
   Moon,
   Monitor,
+  Braces,
+  Download,
+  Upload,
+  Hash,
 } from "lucide-react";
 import { TopAppBar } from "@/components/m3/top-app-bar";
 import { Input } from "@/components/ui/input";
@@ -28,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { useMoji } from "@/lib/store";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/types";
 import { THEME_PRESETS, hexToHue, hueToHex } from "@/lib/theme";
+import { isNativePlatform } from "@/lib/native-fs";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +45,60 @@ export function SettingsView() {
 
   const [testing, setTesting] = useState(false);
   const [hexInput, setHexInput] = useState(() => hueToHex(settings.themeHue));
+  const native = isNativePlatform();
+  const useBuiltIn = !native && settings.useBuiltIn;
+  const [jsonText, setJsonText] = useState("");
+
+  const configJson = () => {
+    const { apiKey, baseUrl, model, maxTokens, temperature, systemPrompt } = settings;
+    return JSON.stringify({ apiKey, baseUrl, model, maxTokens, temperature, systemPrompt }, null, 2);
+  };
+
+  const syncJson = () => setJsonText(configJson());
+
+  const applyJson = () => {
+    try {
+      const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+      const patch: Partial<typeof settings> = {};
+      if (typeof parsed.apiKey === "string") patch.apiKey = parsed.apiKey;
+      if (typeof parsed.baseUrl === "string") patch.baseUrl = parsed.baseUrl;
+      if (typeof parsed.model === "string") patch.model = parsed.model;
+      if (typeof parsed.maxTokens === "number") patch.maxTokens = parsed.maxTokens;
+      if (typeof parsed.temperature === "number") patch.temperature = parsed.temperature;
+      if (typeof parsed.systemPrompt === "string") patch.systemPrompt = parsed.systemPrompt;
+      void saveSettings(patch);
+      toast({ title: "已应用 JSON 配置" });
+    } catch (e) {
+      toast({
+        title: "JSON 解析失败",
+        description: e instanceof Error ? e.message : String(e),
+        variant: "destructive",
+      });
+    }
+  };
+
+  const exportJson = () => {
+    const blob = new Blob([configJson()], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "chat2note-config.json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const importJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setJsonText(String(reader.result ?? ""));
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
 
   const testConnection = async () => {
     setTesting(true);
@@ -51,10 +110,11 @@ export function SettingsView() {
           message: "请回复：连接成功",
           history: [],
           systemPrompt: "你是一个测试助手，请用一句话确认连接正常。",
-          useBuiltIn: settings.useBuiltIn,
+          useBuiltIn,
           apiKey: settings.apiKey,
           baseUrl: settings.baseUrl,
           model: settings.model,
+          maxTokens: settings.maxTokens,
           temperature: 0.2,
         }),
       });
@@ -82,20 +142,22 @@ export function SettingsView() {
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin bg-surface px-4 py-4 space-y-4">
         {/* Model */}
         <Section icon={Cpu} title="模型">
-          <div className="rounded-2xl bg-surface-container p-3 flex items-start gap-3">
-            <Switch
-              checked={settings.useBuiltIn}
-              onCheckedChange={(v) => saveSettings({ useBuiltIn: v })}
-            />
-            <div className="flex-1">
-              <div className="text-sm font-medium text-on-surface">使用内置模型</div>
-              <p className="text-xs text-on-surface-variant mt-0.5">
-                开启后无需配置 API Key，开箱即用；关闭后使用自定义 OpenAI 兼容接口。
-              </p>
+          {!native && (
+            <div className="rounded-2xl bg-surface-container p-3 flex items-start gap-3">
+              <Switch
+                checked={settings.useBuiltIn}
+                onCheckedChange={(v) => saveSettings({ useBuiltIn: v })}
+              />
+              <div className="flex-1">
+                <div className="text-sm font-medium text-on-surface">使用内置模型</div>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  开启后无需配置 API Key，开箱即用；关闭后使用自定义 OpenAI 兼容接口。
+                </p>
+              </div>
             </div>
-          </div>
+          )}
 
-          {!settings.useBuiltIn && (
+          {!useBuiltIn && (
             <div className="space-y-3 mt-3">
               <Field icon={KeyRound} label="API Key">
                 <Input
@@ -120,6 +182,20 @@ export function SettingsView() {
                   value={settings.model}
                   onChange={(e) => saveSettings({ model: e.target.value })}
                   placeholder="gpt-4o-mini"
+                  className="rounded-xl"
+                />
+              </Field>
+              <Field icon={Hash} label="Max Tokens（最大输出长度）">
+                <Input
+                  type="number"
+                  min={64}
+                  max={32768}
+                  value={settings.maxTokens}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) saveSettings({ maxTokens: Math.round(v) });
+                  }}
+                  placeholder="2048"
                   className="rounded-xl"
                 />
               </Field>
@@ -150,6 +226,52 @@ export function SettingsView() {
             )}
             {testing ? "测试中…" : "测试连接"}
           </Button>
+        </Section>
+
+        {/* JSON config editor */}
+        <Section icon={Braces} title="配置文件（JSON）">
+          <p className="text-xs text-on-surface-variant mb-3 px-1">
+            可直接编辑 API 配置的 JSON。字段：apiKey / baseUrl / model / maxTokens / temperature / systemPrompt。
+          </p>
+          <Textarea
+            value={jsonText}
+            onChange={(e) => setJsonText(e.target.value)}
+            onFocus={syncJson}
+            placeholder={configJson()}
+            className="rounded-xl min-h-[200px] resize-y text-[0.78rem] leading-relaxed font-mono scroll-thin"
+            spellCheck={false}
+          />
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            <Button
+              variant="ghost"
+              onClick={syncJson}
+              className="rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high"
+            >
+              <RotateCcw className="h-4 w-4" /> 读取当前
+            </Button>
+            <label className="state-layer inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high cursor-pointer text-sm font-medium">
+              <Upload className="h-4 w-4" /> 导入
+              <input
+                type="file"
+                accept="application/json,.json"
+                onChange={importJson}
+                className="hidden"
+              />
+            </label>
+            <Button
+              variant="ghost"
+              onClick={exportJson}
+              className="rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high"
+            >
+              <Download className="h-4 w-4" /> 导出
+            </Button>
+            <Button
+              onClick={applyJson}
+              className="ml-auto rounded-full bg-primary text-on-primary hover:bg-primary/90"
+            >
+              <CheckCircle2 className="h-4 w-4" /> 应用
+            </Button>
+          </div>
         </Section>
 
         {/* Prompt */}
@@ -333,12 +455,12 @@ export function SettingsView() {
         {/* About */}
         <Section icon={Info} title="关于">
           <div className="space-y-1.5 text-sm">
-            <Row label="应用" value="墨记 · AI 笔记助手" />
+            <Row label="应用" value="Chat2note · AI 笔记助手" />
             <Row label="版本" value="1.0.0" />
             <Row label="存储" value="本地 IndexedDB" />
             <p className="text-xs text-on-surface-variant pt-1">
-              一款微信风格的 AI 笔记应用。每个联系人对应一个本地文件夹地址，发送的文字会被
-              AI 按设置 Prompt 整理为 Obsidian Markdown 笔记并写入该地址。
+              把聊天消息整理成 Obsidian Markdown 笔记。每个联系人对应一个本地文件夹地址，
+              发送的文字/图片会被 AI 按 Prompt 整理为笔记并写入该地址；支持系统分享接入。
             </p>
           </div>
         </Section>

@@ -1,7 +1,7 @@
 {
-  "name": "墨记 · AI 笔记助手",
-  "short_name": "墨记",
-  "description": "微信风格的 AI 笔记应用：将每条消息整理为 Obsidian Markdown 笔记，保存到本地地址。",
+  "name": "Chat2note · AI 笔记助手",
+  "short_name": "Chat2note",
+  "description": "将聊天消息整理为 Obsidian Markdown 笔记，支持图片、保存到本地文件夹。",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

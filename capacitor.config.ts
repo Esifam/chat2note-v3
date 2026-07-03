@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.moji.notes",
-  appName: "墨记",
+  appName: "Chat2note",
   webDir: "out",
   android: {
     allowMixedContent: true,

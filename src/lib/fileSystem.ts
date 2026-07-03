@@ -107,6 +107,68 @@ export async function saveMdToDir(
   await writable.close();
 }
 
+export async function saveImageToDir(
+  handle: DirHandle | NativeDirRef,
+  filename: string,
+  dataUrl: string
+): Promise<void> {
+  if (isNativeDirRef(handle)) {
+    const base64 = dataUrl.substring(dataUrl.indexOf(",") + 1);
+    const { Filesystem, Directory, Encoding } = await import(
+      "@capacitor/filesystem"
+    );
+    await Filesystem.writeFile({
+      path: `${handle.path}/${filename}`,
+      data: base64,
+      directory: Directory.Documents,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    });
+    return;
+  }
+  const ok = await verifyPermission(handle, true);
+  if (!ok) throw new Error("没有文件夹写入权限");
+  const blob = dataUrlToBlob(dataUrl);
+  const fileHandle = await handle.getFileHandle(filename, { create: true });
+  const writable = await (
+    fileHandle as unknown as {
+      createWritable: () => Promise<{
+        write: (data: Blob) => Promise<void>;
+        close: () => Promise<void>;
+      }>;
+    }
+  ).createWritable();
+  await writable.write(blob);
+  await writable.close();
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [meta, b64] = dataUrl.split(",");
+  const mime = /data:(.*?);base64/.exec(meta)?.[1] ?? "application/octet-stream";
+  const bin = atob(b64);
+  const len = bin.length;
+  const arr = new Uint8Array(len);
+  for (let i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime });
+}
+
+export function extFromDataUrl(dataUrl: string): string {
+  const mime = /data:(.*?);/.exec(dataUrl)?.[1] ?? "image/png";
+  if (mime.includes("png")) return ".png";
+  if (mime.includes("jpeg") || mime.includes("jpg")) return ".jpg";
+  if (mime.includes("webp")) return ".webp";
+  if (mime.includes("gif")) return ".gif";
+  if (mime.includes("bmp")) return ".bmp";
+  return ".png";
+}
+
+export function buildImageFilename(contactName: string, createdAt: number, ext: string): string {
+  const d = new Date(createdAt);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return `${sanitizeFilename(contactName)}-${stamp}-img${ext}`;
+}
+
 // Download fallback for browsers without FS Access API.
 export function downloadMd(filename: string, content: string): void {
   const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });

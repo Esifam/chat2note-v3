@@ -56,3 +56,52 @@ Work Log:
 Stage Summary:
 - 4 个问题全部修复并在浏览器验证。
 - APK 工程：android/ 已生成，`bun run apk:build` 一键构建同步；用户在 Android Studio 打开 android/ 即可 Build APK。App 内需关闭内置模型并填自定义 API Key；笔记自动写入设备 Documents/<联系人名>/。
+
+---
+Task ID: 8
+Agent: general-purpose (Android plugin)
+Task: 实现 Android 原生 share/text-selection 接收插件：让 App 能从其它应用接收分享的图片与选中文本（"process text"），JS 端通过 `AppIntent.getLaunchIntent()` 返回 Promise 读取 { text, image }。
+
+Work Log:
+- 阅读前序 worklog：项目为 Next.js + Capacitor v8（@capacitor/android 8.4.1），appId `com.moji.notes`，MainActivity 已有 singleTask + MAIN/LAUNCHER + FileProvider。
+- 检查 Capacitor 源码确认关键 API：`PluginMethod.RETURN_PROMISE` 为 v8 默认（仍显式声明）；`Plugin.getActivity()` 返回 `AppCompatActivity`（含 `getIntent()`）；`JSObject.put(String,Object)` 内部吞 JSONException，但 `JSONObject.NULL` 不会被当作 null 删除键——故用 `JSONObject.NULL` 显式输出 `null` 字段。
+- 新建 `AppIntentPlugin.java`（`@Plugin(name="AppIntent")`，`@PluginMethod(returnType=RETURN_PROMISE) public void getLaunchIntent(PluginCall call)`）：
+  - `ACTION_SEND` + `image/*`：读 `EXTRA_STREAM` Uri（API33+ 用带类型的 `getParcelableExtra`，低版本走 deprecated 旧 API 并 `@SuppressWarnings`），通过 `getContentResolver().openInputStream(uri)` 读取字节流 → Base64 `NO_WRAP` 编码 → `data:<mime>;base64,...`；同时读 `EXTRA_TEXT` 一并回传。文件名 `shared-<ts><ext>`，ext 按 mime 映射 (jpeg/jpg→.jpg、webp→.webp、gif→.gif、png→.png、默认 .png)。
+  - `ACTION_SEND` + 非 image：读 `EXTRA_TEXT` → `{text, image:null}`。
+  - `ACTION_PROCESS_TEXT`：读 `EXTRA_PROCESS_TEXT`（CharSequence） → `{text, image:null}`。
+  - 其它/无 intent：`{text:null, image:null}`。
+  - 整段 try/catch，异常时 resolve `{text:null, image:null, error:<msg|simpleName>}`（不 reject，保持 JS 端使用简单）。
+- 改写 `MainActivity.java`：`onCreate` 中 `registerPlugin(AppIntentPlugin.class)`（在 super 之前）；新增 `onNewIntent` 重写——`setIntent(intent)` 后再 `super.onNewIntent(intent)`，确保 singleTask 模式下后续 share/process-text intent 能被 `getActivity().getIntent()` 取到。
+- 改 `AndroidManifest.xml`：在 MainActivity 既有 MAIN/LAUNCHER 之后追加 3 个 intent-filter（SEND image/*、SEND text/plain、PROCESS_TEXT text/plain），保留 `launchMode="singleTask"`、`exported="true"`、FileProvider 不动。
+- 改 `strings.xml`：`app_name` 与 `title_activity_main` 从「墨记」改为「Chat2note」；`package_name` / `custom_url_scheme` 不动。
+- 回读全部 4 个文件确认包名、import、注解、XML 标签闭合均正确；gradle 在沙箱无法运行，仅做静态检查。
+- 未触碰任何 web/JS/TS 文件（`AppIntent` 的 TS 声明/调用由另一 agent 处理）。
+
+Stage Summary:
+- 产物：
+  - 新建 `android/app/src/main/java/com/moji/notes/AppIntentPlugin.java`
+  - 修改 `android/app/src/main/java/com/moji/notes/MainActivity.java`（registerPlugin + onNewIntent/setIntent）
+  - 修改 `android/app/src/main/AndroidManifest.xml`（3 个新 intent-filter）
+  - 修改 `android/app/src/main/res/values/strings.xml`（app_name/title → Chat2note）
+- 暴露给 JS 的方法名：`AppIntent.getLaunchIntent()`（返回 Promise，resolve 形如 `{ text: string|null, image: { dataUrl, filename, mimeType }|null, error?: string }`）。注意 Capacitor v8 JS 代理按 Java 方法名 1:1 暴露，故 JS 侧应调用 `getLaunchIntent`（非 `getLaunch_intent`）。
+- 行为：冷启动通过 `getActivity().getIntent()`；已运行时由 `MainActivity.onNewIntent` 调 `setIntent` 让最新 share/PROCESS_TEXT intent 生效；图片以 data URL 返回（无需额外存储权限）。
+- 待 JS 侧：在 `src/lib/native-fs.ts` 或新文件加 `AppIntent` 的 TS 声明并在启动 / `appStateChange` 监听里调用 `getLaunchIntent()`，把 text/image 注入到聊天/笔记流程。
+
+---
+Task ID: rev-3
+Agent: Z.ai Code (main) + general-purpose (Android plugin)
+Task: 改名 Chat2note；APK 去掉内置模型开关；加 max_tokens 输入；加 JSON 配置编辑器；加图片发送(保存到文件夹+VLM解析)；接入安卓分享(图片/文字选中)。
+
+Work Log:
+- 改名：layout metadata / manifest / capacitor.config / strings.xml / page splash / settings about 全部改为 Chat2note（strings.xml 由子代理改）。
+- 内置模型：Settings 在 native 隐藏开关，hydrate 时 native 强制 useBuiltIn=false 并持久化；web 保留开关。
+- max_tokens：types Settings 加 maxTokens(默认2048)；api/chat 与 clientChat 透传 max_tokens；Settings 加 number 输入框（模型下方）。
+- JSON 配置编辑器：Settings 加「配置文件（JSON）」区——Textarea（focus 读取当前）、读取当前/导入文件/导出文件/应用 按钮；applyJson 解析并 saveSettings。
+- 图片发送：Message 加 imagePath/imagePreview；fileSystem 加 saveImageToDir(web blob/native base64)+extFromDataUrl+buildImageFilename；store.sendMessage 支持 image 参数（先存图到文件夹再调 AI）；api/chat vision 路径用 zai.chat.completions.createVision(model glm-4.6v, content 数组 text+image_url)，clientChat 用 OpenAI vision 格式；默认 Prompt 加第7条（图片用 ![](文件名) 嵌入+图注）；chat-view 加图片选择按钮+预览(编辑器&折叠栏)+气泡显示图片；修复 image-only 发送被拒(允许空文本+图)。
+- 安卓分享：子代理建 AppIntentPlugin.java（读 SEND image/text、PROCESS_TEXT，图片转 base64 dataUrl）+ MainActivity 注册+onNewIntent + AndroidManifest 三个 intent-filter；前端 app-intent.ts 桥 + store.checkShareIntent 在 hydrate 后读 intent → 打开默认聊天编辑器填入文字/图片。
+- 验证：lint 通过；Agent Browser 验证——改名生效(title=Chat2note)、内置开关 web 显示/native 隐藏、max_tokens 字段出现、JSON 编辑器读取当前/应用成功(toast)、图片按钮+预览、发送真实截图→AI 用 glm-4.6v 生成含 ![](pick-xxx.png) 与图注的 md 笔记(POST 200)；apk:build 全流程通过，android/ 保留插件与 intent-filter。
+
+Stage Summary:
+- 全部 7 项需求实现并验证（图片 vision 用真实截图端到端跑通；合成 PNG 被模型拒属正常）。
+- APK：bun run apk:build 一键构建同步；Android Studio 打开 android/ 即可 Build APK。
+- 安卓分享/文字选中接入为原生 intent-filter + Capacitor 插件，已内置无需额外配置。

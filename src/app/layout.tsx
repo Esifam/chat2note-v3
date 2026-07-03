@@ -15,16 +15,16 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "墨记 · AI 笔记助手",
+  title: "Chat2note · AI 笔记助手",
   description:
-    "微信风格的 AI 笔记应用：将每条消息整理为 Obsidian Markdown 笔记，保存到本地地址。",
-  keywords: ["AI", "Obsidian", "笔记", "Markdown", "Material Design 3"],
-  authors: [{ name: "Moji" }],
+    "将聊天消息整理为 Obsidian Markdown 笔记，支持图片、保存到本地文件夹。",
+  keywords: ["AI", "Obsidian", "笔记", "Markdown", "Material Design 3", "Chat2note"],
+  authors: [{ name: "Chat2note" }],
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "墨记",
+    title: "Chat2note",
   },
 };
 

@@ -61,7 +61,7 @@ function Splash() {
         <span className="h-2 w-2 rounded-full bg-primary animate-bounce" style={{ animationDelay: "150ms" }} />
         <span className="h-2 w-2 rounded-full bg-primary animate-bounce" style={{ animationDelay: "300ms" }} />
       </div>
-      <p className="text-sm text-on-surface-variant">墨记 · 加载中</p>
+      <p className="text-sm text-on-surface-variant">Chat2note · 加载中</p>
     </div>
   );
 }
