@@ -59,8 +59,7 @@ cat <<'EOF'
      android/app/build/outputs/apk/debug/app-debug.apk
 
 提示：
-  - 首次运行 AI 前，请在 App「设置」中关闭『使用内置模型』，
-    并填写自定义 API Key / Base URL / 模型（App 内无服务端）。
+  - 首次运行 AI 前，请在 App「设置」中填写自定义 API Key / Base URL / 模型。
   - 笔记会自动写入设备「文档」目录下各联系人的子文件夹。
   - 修改 Web 代码后，重新运行：bun run apk:build  →  Android Studio 重新打包。
 ============================================================

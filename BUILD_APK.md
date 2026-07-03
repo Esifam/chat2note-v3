@@ -60,10 +60,10 @@ android/app/build/outputs/apk/debug/app-debug.apk
 
 | 功能 | Web 版 | Android App |
 |------|--------|-------------|
-| AI 模型 | 内置模型（开箱即用）或自定义 API | **仅自定义 API**（App 内无服务端，内置模型开关已隐藏） |
+| AI 模型 | 自定义 OpenAI 兼容接口（在设置填 API Key） | 同左，App 内直连接口（无服务端） |
 | 文件夹绑定 | 浏览器选择任意文件夹（File System Access API） | 自动绑定到设备「文档/Documents」目录下以联系人名命名的子文件夹 |
 | 笔记/图片保存 | 写入选定文件夹 | 写入 `Documents/<联系人名>/` |
-| 图片识别 | 内置模型用视觉模型（glm-4.6v） | 用自定义 API 的视觉能力（需模型支持 image_url） |
+| 图片识别 | 用自定义 API 的视觉能力（需模型支持 image_url） | 同左 |
 | 系统分享 | 不适用 | **支持**：相册/浏览器等分享图片到 App；任意文字选中后点「发送到 Chat2note」 |
 
 **首次进入 App 前，请先在「设置」中：**

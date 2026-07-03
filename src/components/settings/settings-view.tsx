@@ -28,13 +28,11 @@ import { TopAppBar } from "@/components/m3/top-app-bar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { useMoji } from "@/lib/store";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/types";
 import { THEME_PRESETS, hexToHue, hueToHex } from "@/lib/theme";
-import { isNativePlatform } from "@/lib/native-fs";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -48,8 +46,6 @@ export function SettingsView() {
   const [testing, setTesting] = useState(false);
   const [hexInput, setHexInput] = useState(() => hueToHex(settings.themeHue));
   const [jsonOpen, setJsonOpen] = useState(false);
-  const native = isNativePlatform();
-  const useBuiltIn = !native && settings.useBuiltIn;
   const [jsonText, setJsonText] = useState("");
 
   const configJson = () => {
@@ -113,7 +109,6 @@ export function SettingsView() {
           message: "请回复：连接成功",
           history: [],
           systemPrompt: "你是一个测试助手，请用一句话确认连接正常。",
-          useBuiltIn,
           apiKey: settings.apiKey,
           baseUrl: settings.baseUrl,
           model: settings.model,
@@ -145,65 +140,48 @@ export function SettingsView() {
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin bg-surface px-4 py-4 space-y-4">
         {/* Model */}
         <Section icon={Cpu} title="模型">
-          {!native && (
-            <div className="rounded-2xl bg-surface-container p-3 flex items-start gap-3">
-              <Switch
-                checked={settings.useBuiltIn}
-                onCheckedChange={(v) => saveSettings({ useBuiltIn: v })}
+          <div className="space-y-3">
+            <Field icon={KeyRound} label="API Key">
+              <Input
+                type="password"
+                value={settings.apiKey}
+                onChange={(e) => saveSettings({ apiKey: e.target.value })}
+                placeholder="sk-..."
+                className="rounded-xl"
+                autoComplete="off"
               />
-              <div className="flex-1">
-                <div className="text-sm font-medium text-on-surface">使用内置模型</div>
-                <p className="text-xs text-on-surface-variant mt-0.5">
-                  开启后无需配置 API Key，开箱即用；关闭后使用自定义 OpenAI 兼容接口。
-                </p>
-              </div>
-            </div>
-          )}
-
-          {!useBuiltIn && (
-            <div className="space-y-3 mt-3">
-              <Field icon={KeyRound} label="API Key">
-                <Input
-                  type="password"
-                  value={settings.apiKey}
-                  onChange={(e) => saveSettings({ apiKey: e.target.value })}
-                  placeholder="sk-..."
-                  className="rounded-xl"
-                  autoComplete="off"
-                />
-              </Field>
-              <Field icon={Server} label="Base URL">
-                <Input
-                  value={settings.baseUrl}
-                  onChange={(e) => saveSettings({ baseUrl: e.target.value })}
-                  placeholder="https://api.openai.com/v1"
-                  className="rounded-xl"
-                />
-              </Field>
-              <Field icon={Cpu} label="模型">
-                <Input
-                  value={settings.model}
-                  onChange={(e) => saveSettings({ model: e.target.value })}
-                  placeholder="gpt-4o-mini"
-                  className="rounded-xl"
-                />
-              </Field>
-              <Field icon={Hash} label="Max Tokens（最大输出长度）">
-                <Input
-                  type="number"
-                  min={64}
-                  max={32768}
-                  value={settings.maxTokens}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v > 0) saveSettings({ maxTokens: Math.round(v) });
-                  }}
-                  placeholder="2048"
-                  className="rounded-xl"
-                />
-              </Field>
-            </div>
-          )}
+            </Field>
+            <Field icon={Server} label="Base URL">
+              <Input
+                value={settings.baseUrl}
+                onChange={(e) => saveSettings({ baseUrl: e.target.value })}
+                placeholder="https://api.openai.com/v1"
+                className="rounded-xl"
+              />
+            </Field>
+            <Field icon={Cpu} label="模型">
+              <Input
+                value={settings.model}
+                onChange={(e) => saveSettings({ model: e.target.value })}
+                placeholder="gpt-4o-mini"
+                className="rounded-xl"
+              />
+            </Field>
+            <Field icon={Hash} label="Max Tokens（最大输出长度）">
+              <Input
+                type="number"
+                min={64}
+                max={32768}
+                value={settings.maxTokens}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0) saveSettings({ maxTokens: Math.round(v) });
+                }}
+                placeholder="2048"
+                className="rounded-xl"
+              />
+            </Field>
+          </div>
 
           <Field icon={Thermometer} label={`随机性 (Temperature) · ${settings.temperature.toFixed(1)}`}>
             <Slider

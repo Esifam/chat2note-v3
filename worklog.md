@@ -118,3 +118,19 @@ Work Log:
 
 Stage Summary:
 - 两项需求完成并验证。
+
+---
+Task ID: rev-5
+Agent: Z.ai Code (main)
+Task: 彻底移除内置模型功能（开关+UI+代码），生成供 build 的 APK 工程。
+
+Work Log:
+- types.ts：Settings 删除 useBuiltIn 字段，DEFAULT_SETTINGS 删除 useBuiltIn:true。
+- settings-view.tsx：删除「使用内置模型」开关整块 UI（含 Switch import）；API Key/Base URL/模型/Max Tokens 字段改为始终显示；testConnection 请求体删除 useBuiltIn；删除 native/useBuiltIn 变量与 isNativePlatform import。
+- api/chat/route.ts：删除 callBuiltIn 函数与 useBuiltIn 分支，统一走 callOpenAICompatible（保留 web 预览用）。
+- store.ts：hydrate 删除 native 强制 useBuiltIn=false 逻辑；runCompletion native 分支改为仅检查 apiKey；web fetch 请求体删除 useBuiltIn。
+- 文案：BUILD_APK.md 表格与 build-apk.sh 末尾提示更新为"填写自定义 API Key"。
+- 验证：lint 通过；Agent Browser 设置页无"使用内置模型"开关、直接显示 API 字段、无报错；apk:build 全流程通过；grep 确认构建产物 chunks 中 useBuiltIn/内置模型/callBuiltIn 出现次数均为 0；android/ 工程保留 AppIntentPlugin+MainActivity。
+
+Stage Summary:
+- 内置模型功能从代码到构建产物彻底清除；APK 工程已就绪，用户在 Android Studio 打开 android/ 即可 Build APK。

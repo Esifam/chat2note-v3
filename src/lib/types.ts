@@ -31,7 +31,6 @@ export interface Message {
 }
 
 export interface Settings {
-  useBuiltIn: boolean; // use z-ai-web-dev-sdk built-in model (web only; forced false on native)
   apiKey: string;
   baseUrl: string; // e.g. https://api.openai.com/v1
   model: string;
@@ -56,7 +55,6 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一个专业的 Obsidian 笔记整�
 7. 如果用户同时发送了图片，请结合图片内容理解与整理：在笔记合适位置用 ![](提供的图片文件名) 嵌入图片，并为图片写一句简短说明（可作为图注或描述段落）。不得编造图片中不存在的内容。`;
 
 export const DEFAULT_SETTINGS: Settings = {
-  useBuiltIn: true,
   apiKey: "",
   baseUrl: "https://api.openai.com/v1",
   model: "gpt-4o-mini",

@@ -4,7 +4,6 @@ interface ChatBody {
   message: string;
   history?: { role: "user" | "assistant"; content: string }[];
   systemPrompt: string;
-  useBuiltIn: boolean;
   apiKey?: string;
   baseUrl?: string;
   model?: string;
@@ -28,7 +27,6 @@ export async function POST(req: NextRequest) {
     message,
     history = [],
     systemPrompt,
-    useBuiltIn,
     apiKey,
     baseUrl,
     model,
@@ -42,17 +40,6 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    if (useBuiltIn) {
-      const content = await callBuiltIn(
-        systemPrompt,
-        message,
-        history,
-        temperature,
-        maxTokens,
-        image
-      );
-      return NextResponse.json({ content });
-    }
     const content = await callOpenAICompatible({
       systemPrompt,
       message,
@@ -79,94 +66,6 @@ function buildUserText(message: string, image: ChatBody["image"]): string {
     base +
     `\n\n[已附带图片，文件名为 ${image.filename}。请在笔记中结合图片内容整理，并用 ![](${image.filename}) 嵌入图片。]`
   );
-}
-
-async function callBuiltIn(
-  systemPrompt: string,
-  message: string,
-  history: { role: "user" | "assistant"; content: string }[],
-  temperature: number,
-  maxTokens: number,
-  image: ChatBody["image"]
-): Promise<string> {
-  const ZAIModule = await import("z-ai-web-dev-sdk");
-  const ZAI = (ZAIModule as unknown as { default: { create: () => Promise<unknown> } }).default;
-  const zai = await ZAI.create();
-
-  const userText = buildUserText(message, image);
-
-  if (image) {
-    // vision path
-    const z = zai as {
-      chat: {
-        completions: {
-          createVision: (args: {
-            messages: {
-              role: string;
-              content: Array<
-                | { type: "text"; text: string }
-                | { type: "image_url"; image_url: { url: string } }
-              >;
-            }[];
-            thinking?: { type: string };
-            temperature?: number;
-          }) => Promise<{ choices: { message?: { content?: string } }[] }>;
-        };
-      };
-    };
-    const content: Array<
-      | { type: "text"; text: string }
-      | { type: "image_url"; image_url: { url: string } }
-    > = [
-      { type: "text", text: userText },
-      { type: "image_url", image_url: { url: image.dataUrl } },
-    ];
-    const completion = await z.chat.completions.createVision({
-      model: "glm-4.6v",
-      messages: [
-        { role: "assistant", content: [{ type: "text", text: systemPrompt }] },
-        ...history.map((h) => ({
-          role: h.role,
-          content: [{ type: "text" as const, text: h.content }],
-        })),
-        { role: "user", content },
-      ],
-      thinking: { type: "disabled" },
-      temperature,
-    });
-    const contentOut = completion?.choices?.[0]?.message?.content ?? "";
-    if (!contentOut.trim()) throw new Error("内置模型返回为空");
-    return contentOut;
-  }
-
-  // text-only path
-  const messages = [
-    { role: "assistant", content: systemPrompt },
-    ...history.map((h) => ({ role: h.role, content: h.content })),
-    { role: "user", content: userText },
-  ];
-  const completion = await (
-    zai as {
-      chat: {
-        completions: {
-          create: (args: {
-            messages: { role: string; content: string }[];
-            thinking?: { type: string };
-            temperature?: number;
-            max_tokens?: number;
-          }) => Promise<{ choices: { message?: { content?: string } }[] }>;
-        };
-      };
-    }
-  ).chat.completions.create({
-    messages,
-    thinking: { type: "disabled" },
-    temperature,
-    max_tokens: maxTokens,
-  });
-  const contentOut = completion?.choices?.[0]?.message?.content ?? "";
-  if (!contentOut.trim()) throw new Error("内置模型返回为空");
-  return contentOut;
 }
 
 async function callOpenAICompatible(args: {

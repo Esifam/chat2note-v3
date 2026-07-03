@@ -117,12 +117,7 @@ export const useMoji = create<MojiState>((set, get) => ({
         idbGetAll<Contact>(STORES.contacts),
         idbGet<Settings>(STORES.settings, SETTINGS_KEY),
       ]);
-      let settings = settingsRaw ?? DEFAULT_SETTINGS;
-      // On native, force-off the built-in model (no server available).
-      if (isNativePlatform() && settings.useBuiltIn) {
-        settings = { ...settings, useBuiltIn: false };
-        await idbPut(STORES.settings, settings, SETTINGS_KEY);
-      }
+      const settings = settingsRaw ?? DEFAULT_SETTINGS;
 
       let list = contacts.sort((a, b) => b.createdAt - a.createdAt);
       if (list.length > 0 && !list.some((c) => c.isDefault)) {
@@ -587,9 +582,9 @@ async function runCompletion(
     const native = isNativePlatform();
     if (native) {
       // Native app has no server; call the OpenAI-compatible API directly.
-      if (settings.useBuiltIn || !settings.apiKey) {
+      if (!settings.apiKey) {
         throw new Error(
-          "App 内无法使用内置模型。请在「设置」中关闭『使用内置模型』，并填写自定义 API Key / Base URL / 模型。"
+          "请先在「设置」中填写自定义 API Key / Base URL / 模型。"
         );
       }
       content = await callOpenAIClient({
@@ -611,7 +606,6 @@ async function runCompletion(
           message: currentText,
           history,
           systemPrompt: settings.systemPrompt,
-          useBuiltIn: settings.useBuiltIn,
           apiKey: settings.apiKey,
           baseUrl: settings.baseUrl,
           model: settings.model,
