@@ -45,6 +45,61 @@ fi
 echo "==> [5/5] 同步到 Android 工程 (npx cap sync android)..."
 npx cap sync android
 
+echo "==> [补丁] 修复 cordova.variables.gradle 相对路径问题（Windows 兼容）..."
+# cap sync 会重新生成 app/capacitor.build.gradle，其中含
+#   apply from: "../capacitor-cordova-android-plugins/cordova.variables.gradle"
+# 在 Windows 上该相对路径解析失败（报 \cordova.variables.gradle 不存在）。
+# 本项目不使用任何 Cordova 插件，故直接把 ext 块内联进去，移除 apply from。
+CBG="android/app/capacitor.build.gradle"
+if [ -f "$CBG" ] && grep -q 'apply from: "\.\./capacitor-cordova-android-plugins/cordova\.variables\.gradle"' "$CBG"; then
+  python3 - "$CBG" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+inline = (
+    "// Inlined from ../capacitor-cordova-android-plugins/cordova.variables.gradle\n"
+    "// to avoid Windows relative-path resolution bug. No Cordova plugins are used.\n"
+    "ext {\n"
+    "    cdvMinSdkVersion = project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 24\n"
+    "    cdvPluginPostBuildExtras = []\n"
+    "    cordovaConfig = [:]\n"
+    "}\n"
+)
+s2 = re.sub(
+    r'apply from: "\.\./capacitor-cordova-android-plugins/cordova\.variables\.gradle"\n',
+    inline,
+    s,
+)
+open(p, "w", encoding="utf-8").write(s2)
+print("    已修补 app/capacitor.build.gradle")
+PY
+else
+  echo "    app/capacitor.build.gradle 无需修补（已是内联版本）"
+fi
+
+# 同样修补 capacitor-cordova-android-plugins/build.gradle（cap add 生成，sync 一般不改，但保险起见）
+CPG="android/capacitor-cordova-android-plugins/build.gradle"
+if [ -f "$CPG" ] && grep -q '^apply from: "cordova\.variables\.gradle"' "$CPG"; then
+  python3 - "$CPG" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+inline = (
+    "// Inlined from cordova.variables.gradle to avoid Windows relative-path bug.\n"
+    "ext {\n"
+    "    cdvMinSdkVersion = project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 24\n"
+    "    cdvPluginPostBuildExtras = []\n"
+    "    cordovaConfig = [:]\n"
+    "}\n"
+)
+s2 = re.sub(r'^apply from: "cordova\.variables\.gradle"\n', inline, s, flags=re.M)
+open(p, "w", encoding="utf-8").write(s2)
+print("    已修补 capacitor-cordova-android-plugins/build.gradle")
+PY
+else
+  echo "    capacitor-cordova-android-plugins/build.gradle 无需修补"
+fi
+
 cat <<'EOF'
 
 ============================================================

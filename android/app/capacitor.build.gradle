@@ -7,7 +7,13 @@ android {
   }
 }
 
-apply from: "../capacitor-cordova-android-plugins/cordova.variables.gradle"
+// Inlined from ../capacitor-cordova-android-plugins/cordova.variables.gradle
+// to avoid Windows relative-path resolution bug. No Cordova plugins are used.
+ext {
+    cdvMinSdkVersion = project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 24
+    cdvPluginPostBuildExtras = []
+    cordovaConfig = [:]
+}
 dependencies {
     implementation project(':capacitor-filesystem')
     implementation project(':capacitor-preferences')
