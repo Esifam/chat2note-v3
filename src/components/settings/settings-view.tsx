@@ -39,6 +39,7 @@ export function SettingsView() {
   const { toast } = useToast();
 
   const [testing, setTesting] = useState(false);
+  const [hexInput, setHexInput] = useState(() => hueToHex(settings.themeHue));
 
   const testConnection = async () => {
     setTesting(true);
@@ -243,7 +244,10 @@ export function SettingsView() {
                 <button
                   key={p.hue}
                   type="button"
-                  onClick={() => saveSettings({ themeHue: p.hue })}
+                  onClick={() => {
+                    saveSettings({ themeHue: p.hue });
+                    setHexInput(hueToHex(p.hue));
+                  }}
                   className={cn(
                     "flex flex-col items-center gap-1.5 py-2.5 rounded-2xl state-layer border-2",
                     active
@@ -268,30 +272,61 @@ export function SettingsView() {
             })}
           </div>
 
-          <div className="flex items-center gap-3 rounded-2xl bg-surface-container p-3">
-            <label
-              className="relative h-10 w-10 rounded-full overflow-hidden ring-1 ring-black/10 shrink-0 cursor-pointer"
-              style={{ background: hueToHex(settings.themeHue) }}
-            >
-              <input
-                type="color"
-                value={hueToHex(settings.themeHue)}
-                onChange={(e) => saveSettings({ themeHue: hexToHue(e.target.value) })}
-                className="absolute inset-0 opacity-0 cursor-pointer"
-                aria-label="自定义颜色"
-              />
-            </label>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-medium text-on-surface">自定义颜色</div>
-              <p className="text-xs text-on-surface-variant mt-0.5">
-                点击左侧色块选取任意颜色 · 当前色相 {Math.round(settings.themeHue)}°
-              </p>
+          <div className="rounded-2xl bg-surface-container p-3 space-y-3">
+            <div className="flex items-center gap-3">
+              <label
+                className="relative h-11 w-11 rounded-full overflow-hidden ring-1 ring-black/10 shrink-0 cursor-pointer"
+                style={{ background: hueToHex(settings.themeHue) }}
+                title="点击取色"
+              >
+                <input
+                  type="color"
+                  value={hueToHex(settings.themeHue)}
+                  onInput={(e) =>
+                    saveSettings({ themeHue: hexToHue(e.currentTarget.value) })
+                  }
+                  onChange={(e) =>
+                    saveSettings({ themeHue: hexToHue(e.currentTarget.value) })
+                  }
+                  className="absolute inset-0 opacity-0 cursor-pointer"
+                  aria-label="自定义颜色"
+                />
+              </label>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium text-on-surface">取色器</div>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  点击色块拖动取色，松开即应用 · 当前色相 {Math.round(settings.themeHue)}°
+                </p>
+              </div>
+              <span className="text-xs font-mono text-on-surface-variant bg-surface-container-high rounded-full px-2.5 py-1">
+                {hueToHex(settings.themeHue).toUpperCase()}
+              </span>
             </div>
-            <span
-              className="text-xs font-mono text-on-surface-variant bg-surface-container-high rounded-full px-2.5 py-1"
-            >
-              {hueToHex(settings.themeHue).toUpperCase()}
-            </span>
+
+            <div className="flex items-center gap-2">
+              <Input
+                value={hexInput}
+                onChange={(e) => setHexInput(e.target.value)}
+                placeholder="#1f7a47"
+                className="flex-1 rounded-xl font-mono text-sm"
+                maxLength={7}
+              />
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  const h = hexToHue(hexInput.trim());
+                  if (Number.isFinite(h)) {
+                    saveSettings({ themeHue: h });
+                    toast({ title: "已应用主题色" });
+                  } else {
+                    toast({ title: "请输入有效的十六进制颜色", variant: "destructive" });
+                  }
+                }}
+                className="rounded-full bg-primary-container text-on-primary-container hover:bg-primary-container/80"
+              >
+                应用
+              </Button>
+            </div>
           </div>
         </Section>
 

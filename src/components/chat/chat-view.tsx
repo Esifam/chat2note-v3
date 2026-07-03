@@ -35,7 +35,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useMoji } from "@/lib/store";
 import { useToast } from "@/hooks/use-toast";
-import { fsSupported } from "@/lib/fileSystem";
 import type { Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -148,8 +147,17 @@ export function ChatView() {
   };
 
   const bindFolder = async () => {
-    const ok = await rebindFolder(contact.id);
-    toast({ title: ok ? "已绑定文件夹" : "已取消" });
+    try {
+      const ok = await rebindFolder(contact.id);
+      if (ok) toast({ title: "已绑定文件夹", description: contact.name });
+      // ok===false means user cancelled → no toast
+    } catch (e) {
+      toast({
+        title: "无法绑定文件夹",
+        description: e instanceof Error ? e.message : String(e),
+        variant: "destructive",
+      });
+    }
   };
 
   return (
@@ -196,105 +204,22 @@ export function ChatView() {
       />
 
       <div className="flex-1 min-h-0 flex flex-col bg-surface-dim/40">
-        {/* messages */}
-        <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto scroll-thin py-3">
-          {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center px-6">
-              <ContactAvatar contact={contact} size={64} />
-              <h3 className="mt-3 font-semibold text-on-surface">{contact.name}</h3>
-              <p className="text-xs text-on-surface-variant mt-1">
-                {contact.fileAddress}
-              </p>
-              <div className="mt-5 max-w-xs rounded-2xl bg-surface-container px-4 py-3 text-sm text-on-surface-variant">
-                <MessageSquarePlus className="h-5 w-5 mx-auto mb-1.5 text-primary" />
-                发送任意文字，AI 会按设置中的 Prompt 将其整理为 Obsidian Markdown 笔记并保存。
-              </div>
-            </div>
-          ) : (
-            <div>
-              {messages.map((m, i) => {
-                const prev = messages[i - 1];
-                const showSep = shouldShowSeparator(prev?.createdAt, m.createdAt);
-                return (
-                  <div key={m.id}>
-                    {showSep && (
-                      <div className="text-center my-2">
-                        <span className="text-[11px] text-on-surface-variant/70 bg-surface-container/70 rounded-full px-2 py-0.5">
-                          {timeLabel(m.createdAt)}
-                        </span>
-                      </div>
-                    )}
-                    <MessageBubble
-                      message={m}
-                      contact={contact}
-                      onRetry={() => void retryMessage(m.id)}
-                      onReSave={() => {
-                        void reSaveMd(m.id);
-                        toast({ title: "已重新保存到文件夹" });
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* folder-bound banner */}
-        {!contact.hasDirHandle && (
-          <div className="shrink-0 mx-2 mb-1 rounded-xl bg-tertiary-container/70 px-3 py-2 flex items-center gap-2">
-            {fsSupported() ? (
-              <>
-                <AlertCircle className="h-4 w-4 text-on-tertiary-container shrink-0" />
-                <span className="text-xs text-on-tertiary-container flex-1 min-w-0">
-                  未绑定文件夹，笔记将无法自动保存
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void bindFolder()}
-                  className="state-layer shrink-0 text-xs font-semibold text-on-tertiary-container bg-tertiary/20 rounded-full px-3 py-1"
-                >
-                  绑定
-                </button>
-              </>
-            ) : (
-              <>
-                <AlertCircle className="h-4 w-4 text-on-tertiary-container shrink-0" />
-                <span className="text-xs text-on-tertiary-container flex-1 min-w-0">
-                  当前浏览器不支持文件夹写入，将以下载方式保存
-                </span>
-              </>
-            )}
-          </div>
-        )}
-        {contact.hasDirHandle && (
-          <div className="shrink-0 mx-2 mb-1 rounded-xl bg-primary-container/40 px-3 py-1.5 flex items-center gap-2">
-            <FolderCheck className="h-3.5 w-3.5 text-on-primary-container shrink-0" />
-            <span className="text-[11px] text-on-primary-container truncate flex-1">
-              已绑定 · {contact.fileAddress} · 笔记自动保存
-            </span>
-          </div>
-        )}
-
-        {/* Input area: collapsed (single-line) or expanded (upper-half editor) */}
         {editing ? (
-          <div className="shrink-0 h-1/2 bg-surface-container border-t border-outline-variant/60 flex flex-col">
-            {/* editor toolbar */}
+          // Expanded editor: fills the entire area below the top app bar.
+          <div className="flex-1 min-h-0 bg-surface-container flex flex-col">
             <div className="h-12 px-2 flex items-center gap-1 border-b border-outline-variant/40">
               <button
                 type="button"
-                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setEditing(false)}
                 className="state-layer h-9 px-3 rounded-full flex items-center gap-1 text-sm text-on-surface-variant"
               >
                 <ChevronDown className="h-4 w-4" /> 收起
               </button>
               <span className="flex-1 text-center text-xs text-on-surface-variant">
-                编辑中 · {text.length} 字 · Ctrl+Enter 发送
+                编辑中 · {text.length} 字 · Ctrl+Enter 发送 · Esc 收起
               </span>
               <button
                 type="button"
-                onMouseDown={(e) => e.preventDefault()}
                 onClick={doSend}
                 disabled={!text.trim() || sending}
                 className="state-layer h-9 px-4 rounded-full flex items-center gap-1.5 text-sm font-semibold bg-primary text-on-primary disabled:opacity-40"
@@ -308,34 +233,106 @@ export function ChatView() {
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleEditKey}
               autoFocus
-              placeholder="在此编辑长文本，Ctrl+Enter 发送，Esc 收起…"
+              placeholder="在此编辑长文本…"
               className="flex-1 min-h-0 resize-none bg-transparent text-on-surface placeholder:text-on-surface-variant px-4 py-3 text-[0.95rem] leading-relaxed outline-none scroll-thin"
             />
           </div>
         ) : (
-          <div className="shrink-0 bg-surface-container border-t border-outline-variant/40 px-2 py-2">
-            <div className="flex items-end gap-2">
-              <textarea
-                ref={smallTaRef}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={handleSmallKey}
-                onFocus={() => setEditing(true)}
-                rows={1}
-                placeholder="输入内容，点击展开编辑…"
-                className="flex-1 min-w-0 resize-none rounded-2xl bg-surface-container-high text-on-surface placeholder:text-on-surface-variant px-3.5 py-2.5 text-[0.9rem] leading-relaxed outline-none border border-transparent focus:border-primary/40 max-h-[120px] scroll-thin"
-              />
-              <button
-                type="button"
-                onClick={doSend}
-                disabled={!text.trim() || sending}
-                aria-label="发送"
-                className="state-layer h-10 w-10 rounded-full flex items-center justify-center bg-primary text-on-primary disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              >
-                <Send className="h-5 w-5" />
-              </button>
+          <>
+            {/* messages */}
+            <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto scroll-thin py-3">
+              {messages.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center px-6">
+                  <ContactAvatar contact={contact} size={64} />
+                  <h3 className="mt-3 font-semibold text-on-surface">{contact.name}</h3>
+                  <p className="text-xs text-on-surface-variant mt-1">
+                    {contact.fileAddress}
+                  </p>
+                  <div className="mt-5 max-w-xs rounded-2xl bg-surface-container px-4 py-3 text-sm text-on-surface-variant">
+                    <MessageSquarePlus className="h-5 w-5 mx-auto mb-1.5 text-primary" />
+                    发送任意文字，AI 会按设置中的 Prompt 将其整理为 Obsidian Markdown 笔记并保存。
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  {messages.map((m, i) => {
+                    const prev = messages[i - 1];
+                    const showSep = shouldShowSeparator(prev?.createdAt, m.createdAt);
+                    return (
+                      <div key={m.id}>
+                        {showSep && (
+                          <div className="text-center my-2">
+                            <span className="text-[11px] text-on-surface-variant/70 bg-surface-container/70 rounded-full px-2 py-0.5">
+                              {timeLabel(m.createdAt)}
+                            </span>
+                          </div>
+                        )}
+                        <MessageBubble
+                          message={m}
+                          contact={contact}
+                          onRetry={() => void retryMessage(m.id)}
+                          onReSave={() => {
+                            void reSaveMd(m.id);
+                            toast({ title: "已重新保存到文件夹" });
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
+
+            {/* folder-bound banner */}
+            {!contact.hasDirHandle && (
+              <div className="shrink-0 mx-2 mb-1 rounded-xl bg-tertiary-container/70 px-3 py-2 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 text-on-tertiary-container shrink-0" />
+                <span className="text-xs text-on-tertiary-container flex-1 min-w-0">
+                  未绑定文件夹，笔记将无法自动保存
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void bindFolder()}
+                  className="state-layer shrink-0 text-xs font-semibold text-on-tertiary-container bg-tertiary/20 rounded-full px-3 py-1"
+                >
+                  绑定
+                </button>
+              </div>
+            )}
+            {contact.hasDirHandle && (
+              <div className="shrink-0 mx-2 mb-1 rounded-xl bg-primary-container/40 px-3 py-1.5 flex items-center gap-2">
+                <FolderCheck className="h-3.5 w-3.5 text-on-primary-container shrink-0" />
+                <span className="text-[11px] text-on-primary-container truncate flex-1">
+                  已绑定 · {contact.fileAddress} · 笔记自动保存
+                </span>
+              </div>
+            )}
+
+            {/* collapsed single-line input */}
+            <div className="shrink-0 bg-surface-container border-t border-outline-variant/40 px-2 py-2">
+              <div className="flex items-end gap-2">
+                <textarea
+                  ref={smallTaRef}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={handleSmallKey}
+                  onFocus={() => setEditing(true)}
+                  rows={1}
+                  placeholder="输入内容，点击展开编辑…"
+                  className="flex-1 min-w-0 resize-none rounded-2xl bg-surface-container-high text-on-surface placeholder:text-on-surface-variant px-3.5 py-2.5 text-[0.9rem] leading-relaxed outline-none border border-transparent focus:border-primary/40 max-h-[120px] scroll-thin"
+                />
+                <button
+                  type="button"
+                  onClick={doSend}
+                  disabled={!text.trim() || sending}
+                  aria-label="发送"
+                  className="state-layer h-10 w-10 rounded-full flex items-center justify-center bg-primary text-on-primary disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                >
+                  <Send className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 

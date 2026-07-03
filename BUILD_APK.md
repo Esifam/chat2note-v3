@@ -1,0 +1,89 @@
+# 编译 Android APK 指南
+
+本项目已集成 **Capacitor**，可以把同一套 Web 代码直接打包成 Android APK。
+整个流程在本机完成，无需云端服务。
+
+> 前置条件：已安装 **Android Studio**（含 Android SDK，API 34+）与 **JDK 17**。
+
+---
+
+## 一、一次性环境准备（已完成）
+
+工程里已经配置好：
+- `@capacitor/core` `@capacitor/cli` `@capacitor/android` `@capacitor/filesystem` `@capacitor/preferences`
+- `capacitor.config.ts`（appId: `com.moji.notes`，appName: `墨记`，webDir: `out`）
+- `next.config.ts`：环境变量 `BUILD_APK=1` 时切换为静态导出（`output: "export"`）
+- `scripts/build-apk.sh`：自动移除 API 路由 → 静态导出 → 还原 → 同步到 Android
+- `android/` 原生工程已生成
+
+---
+
+## 二、构建 APK（三步）
+
+### 1. 生成静态资源并同步到 Android 工程
+
+```bash
+bun run apk:build
+```
+
+该脚本会：
+1. 把 `src/app/api`（Next Route Handler，静态导出不支持）临时移到项目根 `.api_bak`
+2. `BUILD_APK=1 next build` → 产物在 `out/`
+3. 还原 `src/app/api`
+4. `npx cap sync android` → 把 `out/` 拷进 `android/app/src/main/assets/public/`，并同步插件
+
+> 之后每次改完 Web 代码，重新执行 `bun run apk:build` 即可。
+
+### 2. 用 Android Studio 打开工程
+
+```bash
+bun run cap:open
+```
+
+等 Gradle 首次同步完成（会下载依赖，需要联网）。
+
+### 3. 生成 APK
+
+菜单：**Build → Build Bundle(s) / APK(s) → Build APK(s)**
+
+完成后点通知里的 **locate** 链接，或在路径找：
+
+```
+android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+把这个 APK 装到手机即可。
+
+---
+
+## 三、App 内使用须知（与 Web 版的差异）
+
+| 功能 | Web 版 | Android App |
+|------|--------|-------------|
+| AI 模型 | 内置模型（开箱即用）或自定义 API | **仅自定义 API**（App 内无服务端，内置模型不可用） |
+| 文件夹绑定 | 浏览器选择任意文件夹（File System Access API） | 自动绑定到设备「文档/Documents」目录下以联系人名命名的子文件夹 |
+| 笔记保存 | 写入选定文件夹 | 写入 `Documents/<联系人名>/<时间戳>.md` |
+
+**首次进入 App 前，请先在「设置」中：**
+1. 关闭「使用内置模型」
+2. 填写自己的 **API Key**、**Base URL**、**模型名**（任何 OpenAI 兼容接口均可）
+
+否则发送消息时会提示「App 内无法使用内置模型」。
+
+笔记文件在手机「文件管理器 → 文档」下可找到，也可被 Obsidian 等应用读取。
+
+---
+
+## 四、常见问题
+
+**Q: `cap sync` 提示 `missing out directory`？**
+A: 先运行 `bun run apk:build`（会先构建 `out/`）。
+
+**Q: Gradle 同步失败 / 下载慢？**
+A: 在 `android/build.gradle` 中配置国内镜像，或在 Android Studio 设置 HTTP 代理。
+
+**Q: 想改 App 包名 / 应用名？**
+A: 编辑 `capacitor.config.ts` 的 `appId` / `appName`，再 `npx cap sync android`；包名还需在 `android/app/build.gradle` 的 `applicationId` 同步修改。
+
+**Q: 签名 release APK？**
+A: 在 Android Studio：Build → Generate Signed Bundle / APK，按引导创建 keystore 即可。

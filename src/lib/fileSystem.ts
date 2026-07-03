@@ -1,8 +1,17 @@
 "use client";
 
 import { idbGet, idbPut, idbDelete, STORES } from "./idb";
+import {
+  isNativePlatform,
+  isNativeDirRef,
+  makeNativeDirRef,
+  saveMdToNativeDir,
+  type NativeDirRef,
+} from "./native-fs";
 
 // File System Access API helpers for writing Markdown notes to a local folder.
+// On native (Capacitor/Android) we transparently use the Documents subfolder
+// instead, via native-fs.ts.
 
 type DirHandle = FileSystemDirectoryHandle;
 
@@ -10,8 +19,33 @@ export function fsSupported(): boolean {
   return typeof window !== "undefined" && "showDirectoryPicker" in window;
 }
 
+// Are we inside a cross-origin iframe? The File System Access picker is
+// blocked in that context, so we surface a clear, actionable error.
+export function inCrossOriginIframe(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.self === window.top) return false; // not in an iframe
+  try {
+    // same-origin iframe → parent accessible
+    void window.parent.location.origin;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export class FolderPickerError extends Error {}
+
 export async function pickDirectory(): Promise<DirHandle | null> {
-  if (!fsSupported()) return null;
+  if (!fsSupported()) {
+    throw new FolderPickerError(
+      "当前浏览器不支持文件夹选择。请用 Chrome / Edge 桌面浏览器，或编译为 Android App 使用。"
+    );
+  }
+  if (inCrossOriginIframe()) {
+    throw new FolderPickerError(
+      "当前在嵌入预览窗口中，浏览器禁止选择文件夹。请点击预览右上角『Open in New Tab / 在新标签页打开』，在独立窗口中重试。"
+    );
+  }
   try {
     const handle = await (window as unknown as {
       showDirectoryPicker: (opts?: {
@@ -20,8 +54,16 @@ export async function pickDirectory(): Promise<DirHandle | null> {
     }).showDirectoryPicker({ mode: "readwrite" });
     return handle;
   } catch (e) {
-    // user cancelled
-    return null;
+    if (e instanceof DOMException && (e.name === "AbortError" || e.name === "NotAllowedError")) {
+      // user cancelled
+      return null;
+    }
+    // SecurityError etc.
+    throw new FolderPickerError(
+      "选择文件夹失败：" +
+        (e instanceof Error ? e.message : String(e)) +
+        "。请在独立窗口中打开本应用后重试。"
+    );
   }
 }
 
@@ -42,10 +84,14 @@ export async function verifyPermission(
 }
 
 export async function saveMdToDir(
-  handle: DirHandle,
+  handle: DirHandle | NativeDirRef,
   filename: string,
   content: string
 ): Promise<void> {
+  if (isNativeDirRef(handle)) {
+    await saveMdToNativeDir(handle, filename, content);
+    return;
+  }
   const ok = await verifyPermission(handle, true);
   if (!ok) throw new Error("没有文件夹写入权限");
   const fileHandle = await handle.getFileHandle(filename, { create: true });
@@ -75,12 +121,25 @@ export function downloadMd(filename: string, content: string): void {
 }
 
 // --- Dir handle persistence in IndexedDB ---
-export async function getDirHandle(contactId: string): Promise<DirHandle | null> {
-  const h = await idbGet<DirHandle>(STORES.dirHandles, contactId);
+// On native, the "handle" is a NativeDirRef reconstructed from the contact.
+export type StoredDirHandle = DirHandle | NativeDirRef;
+
+export async function getDirHandle(
+  contactId: string,
+  contactName?: string
+): Promise<StoredDirHandle | null> {
+  if (isNativePlatform() && contactName) {
+    return makeNativeDirRef(contactId, contactName);
+  }
+  const h = await idbGet<StoredDirHandle>(STORES.dirHandles, contactId);
   return h ?? null;
 }
 
-export async function setDirHandle(contactId: string, handle: DirHandle): Promise<void> {
+export async function setDirHandle(
+  contactId: string,
+  handle: StoredDirHandle
+): Promise<void> {
+  if (isNativeDirRef(handle)) return; // native: nothing to persist
   await idbPut(STORES.dirHandles, handle as unknown as object, contactId);
 }
 

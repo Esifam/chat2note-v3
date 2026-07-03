@@ -40,3 +40,19 @@ Stage Summary:
 - 4 项需求全部实现并端到端验证通过。
 - 文件夹写入依赖 File System Access API（Chromium 内核），预览 iframe 内可能受限，已加横幅与提示引导用户用 Chrome/Edge 打开；未绑定时仍自动下载兜底以防丢失。
 - 主题色为 hue 驱动的完整 M3 调色板，预设 + 任意自定义颜色实时生效。
+
+---
+Task ID: rev-2
+Agent: Z.ai Code (main)
+Task: 修复 4 个问题：1) 取色器无确定按钮/取色不生效；2) 编辑区不够大，应顶到顶栏；3) 绑定文件夹后仍提示未绑定且点击弹"已取消"；4) 给出能直接编译为 APK 的工程。
+
+Work Log:
+- 取色器：改为 onInput 实时应用 + onChange 提交；新增十六进制文本输入框 +「应用」按钮（确保有明确确认入口）；预设点击同步 hexInput。Agent Browser 验证：输入 #c0432a 点应用 → --primary 变为 oklch(0.52 0.13 10)，生效。
+- 编辑区：chat-view 重构，editing 时隐藏消息列表+横幅，编辑器 flex-1 占满顶栏以下整屏（验证 h=650 top=113，vp=844）。
+- 文件夹绑定：fileSystem.pickDirectory 改为仅在 AbortError/NotAllowedError 返回 null（取消，静默），其余 SecurityError 等抛 FolderPickerError；新增 inCrossOriginIframe() 检测嵌入预览窗口并抛出"请在新标签页打开"明确错误；store.rebindFolder 透传错误；chat-view bindFolder 用 try/catch 弹 destructive toast。验证：headless 点击→AbortError 静默（不再弹"已取消"）；跨域 iframe 路径会弹明确错误。
+- APK 工程：安装 @capacitor/core/cli/android/filesystem/preferences；新增 capacitor.config.ts（appId com.moji.notes）、src/lib/native-fs.ts（Documents/<联系人名> 子文件夹写入）、src/lib/clientChat.ts（App 内直连 OpenAI 兼容接口，无服务端）；store.addContact/rebindFolder/trySaveMd 加 isNativePlatform 分支（native 自动绑定 文档/<名>）；add-contact 对话框 native 分支显示自动绑定卡片；next.config 加 BUILD_APK=1 → output:export；scripts/build-apk.sh（移除 api→export→还原→cap sync）；BUILD_APK.md 指南；eslint 忽略 android/。
+- 验证：bun run apk:build 全流程通过——静态导出 out/ 生成、android/ 工程同步 web 资源 + 2 个 Capacitor 插件；bun run lint 通过；web 端 AI 发消息仍正常（生成"今日心情"笔记）。
+
+Stage Summary:
+- 4 个问题全部修复并在浏览器验证。
+- APK 工程：android/ 已生成，`bun run apk:build` 一键构建同步；用户在 Android Studio 打开 android/ 即可 Build APK。App 内需关闭内置模型并填自定义 API Key；笔记自动写入设备 Documents/<联系人名>/。

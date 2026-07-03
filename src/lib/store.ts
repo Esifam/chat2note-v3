@@ -30,6 +30,8 @@ import {
   saveMdToDir,
   setDirHandle,
 } from "./fileSystem";
+import { isNativePlatform } from "./native-fs";
+import { callOpenAIClient } from "./clientChat";
 
 const SETTINGS_KEY = "app-settings";
 
@@ -168,7 +170,11 @@ export const useMoji = create<MojiState>((set, get) => ({
     let hasDirHandle = false;
     let fileAddress = input.fileAddress?.trim() || input.name.trim();
 
-    if (input.dirHandle) {
+    if (isNativePlatform()) {
+      // Native: every contact auto-binds to Documents/<name>
+      hasDirHandle = true;
+      fileAddress = `文档/${input.name.trim()}`;
+    } else if (input.dirHandle) {
       await setDirHandle(id, input.dirHandle);
       hasDirHandle = true;
       fileAddress = input.dirHandle.name || fileAddress;
@@ -238,8 +244,19 @@ export const useMoji = create<MojiState>((set, get) => ({
   },
 
   rebindFolder: async (id) => {
+    if (isNativePlatform()) {
+      const next = get().contacts.map((x) =>
+        x.id === id
+          ? { ...x, hasDirHandle: true, fileAddress: `文档/${x.name}` }
+          : x
+      );
+      const updated = next.find((x) => x.id === id);
+      if (updated) await persistContact(updated);
+      set({ contacts: next });
+      return true;
+    }
     const handle = await pickDirectory();
-    if (!handle) return false;
+    if (!handle) return false; // user cancelled
     await setDirHandle(id, handle);
     const next = get().contacts.map((c) =>
       c.id === id
@@ -250,6 +267,11 @@ export const useMoji = create<MojiState>((set, get) => ({
     if (updated) await persistContact(updated);
     set({ contacts: next });
     return true;
+  },
+  bindFolderForActive: async () => {
+    const id = get().activeContactId;
+    if (!id) return false;
+    return get().rebindFolder(id);
   },
 
   sendMessage: async (text) => {
@@ -370,12 +392,6 @@ export const useMoji = create<MojiState>((set, get) => ({
     get().applyTheme();
   },
 
-  bindFolderForActive: async () => {
-    const id = get().activeContactId;
-    if (!id) return false;
-    return get().rebindFolder(id);
-  },
-
   searchMessages: async (query) => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -439,28 +455,49 @@ async function runCompletion(
   };
 
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    let content: string;
+    const native = isNativePlatform();
+    if (native) {
+      // Native app has no server; call the OpenAI-compatible API directly.
+      if (settings.useBuiltIn || !settings.apiKey) {
+        throw new Error(
+          "App 内无法使用内置模型。请在「设置」中关闭『使用内置模型』，并填写自定义 API Key / Base URL / 模型。"
+        );
+      }
+      content = await callOpenAIClient({
+        systemPrompt: settings.systemPrompt,
         message: currentText,
         history,
-        systemPrompt: settings.systemPrompt,
-        useBuiltIn: settings.useBuiltIn,
         apiKey: settings.apiKey,
         baseUrl: settings.baseUrl,
         model: settings.model,
         temperature: settings.temperature,
-        contactName: contact.name,
-      }),
-    });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(errText || `请求失败 (${res.status})`);
+      });
+    } else {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: currentText,
+          history,
+          systemPrompt: settings.systemPrompt,
+          useBuiltIn: settings.useBuiltIn,
+          apiKey: settings.apiKey,
+          baseUrl: settings.baseUrl,
+          model: settings.model,
+          temperature: settings.temperature,
+          contactName: contact.name,
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        throw new Error(errText || `请求失败 (${res.status})`);
+      }
+      const data = (await res.json()) as { content?: string; error?: string };
+      if (data.error) throw new Error(data.error);
+      content = (data.content ?? "").trim();
     }
-    const data = (await res.json()) as { content?: string; error?: string };
-    if (data.error) throw new Error(data.error);
-    const content = (data.content ?? "").trim();
+    content = (content ?? "").trim();
     if (!content) throw new Error("AI 返回为空");
 
     const filename = buildMdFilename(contact.name, aiMsg.createdAt);
@@ -506,7 +543,7 @@ async function trySaveMd(
   const cid = contact.id;
   let saved = false;
   try {
-    const handle = await getDirHandle(cid);
+    const handle = await getDirHandle(cid, contact.name);
     if (handle) {
       await saveMdToDir(handle, filename, content);
       saved = true;
