@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/filename.dart';
 import '../../domain/models.dart';
+import '../../services/image_picker_service.dart';
 import '../../state/app_state.dart';
 import '../../state/providers.dart';
 import 'message_bubble.dart';
@@ -20,6 +24,8 @@ class _ChatViewState extends ConsumerState<ChatView> {
   final _scrollCtrl = ScrollController();
   bool _editing = false;
   String? _deleteTarget;
+  PickedImage? _pendingImage;
+  bool _pickingImage = false;
 
   @override
   void dispose() {
@@ -51,7 +57,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
         .firstWhere((c) => c.id == state.activeContactId, orElse: () => _nullContact);
     if (state.activeContactId == null || contact.id == '__null') {
       return Scaffold(
-        appBar: AppBar(title: const Text('聊天')),
+        appBar: AppBar(title: const Text('发送')),
         body: const Center(child: Text('请先在「全部」中添加笔记')),
       );
     }
@@ -271,58 +277,165 @@ class _ChatViewState extends ConsumerState<ChatView> {
 
     return SafeArea(
       top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(8, 6, 8, 6 + MediaQuery.viewInsetsOf(context).bottom),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            IconButton(
-              tooltip: '展开编辑',
-              icon: const Icon(Icons.keyboard_alt_outlined),
-              onPressed: () {
-                _bigCtrl.text = _smallCtrl.text;
-                setState(() => _editing = true);
-              },
-            ),
-            Expanded(
-              child: TextField(
-                controller: _smallCtrl,
-                minLines: 1,
-                maxLines: 5,
-                enabled: !sending,
-                textInputAction: TextInputAction.send,
-                decoration: InputDecoration(
-                  hintText: '输入内容（回车发送）',
-                  filled: true,
-                  fillColor: cs.surfaceContainerHighest,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide.none,
-                  ),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_pendingImage != null) _pendingPreview(cs),
+          Padding(
+            padding: EdgeInsets.fromLTRB(8, 6, 8, 6 + MediaQuery.viewInsetsOf(context).bottom),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  tooltip: '选择图片',
+                  icon: _pickingImage
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add_photo_alternate_outlined),
+                  onPressed: _pickingImage ? null : () => _pickImage(context),
                 ),
-                onSubmitted: sending ? null : (v) => _send(v),
-              ),
-            ),
-            const SizedBox(width: 6),
-            sending
-                ? Container(
-                    padding: const EdgeInsets.all(12),
-                    child: SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+                IconButton(
+                  tooltip: '展开编辑',
+                  icon: const Icon(Icons.keyboard_alt_outlined),
+                  onPressed: () {
+                    _bigCtrl.text = _smallCtrl.text;
+                    setState(() => _editing = true);
+                  },
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _smallCtrl,
+                    minLines: 1,
+                    maxLines: 5,
+                    enabled: !sending,
+                    textInputAction: TextInputAction.send,
+                    decoration: InputDecoration(
+                      hintText: '输入内容（回车发送）',
+                      filled: true,
+                      fillColor: cs.surfaceContainerHighest,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide.none,
+                      ),
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     ),
-                  )
-                : IconButton.filled(
-                    icon: const Icon(Icons.send),
-                    onPressed: () => _send(_smallCtrl.text),
+                    onSubmitted: sending ? null : (v) => _send(v),
                   ),
-          ],
-        ),
+                ),
+                const SizedBox(width: 6),
+                sending
+                    ? Container(
+                        padding: const EdgeInsets.all(12),
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+                        ),
+                      )
+                    : IconButton.filled(
+                        icon: const Icon(Icons.send),
+                        onPressed: () => _send(_smallCtrl.text),
+                      ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _pendingPreview(ColorScheme cs) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+      padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.memory(
+              _dataUrlToBytes(_pendingImage!.dataUrl),
+              width: 48,
+              height: 48,
+              fit: BoxFit.cover,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _pendingImage!.filename,
+              style: const TextStyle(fontSize: 12),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close),
+            iconSize: 18,
+            onPressed: () => setState(() => _pendingImage = null),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickImage(BuildContext context) async {
+    if (_pickingImage) return;
+    setState(() => _pickingImage = true);
+    try {
+      final picked = await showModalBottomSheet<PickedImage?>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetCtx) {
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.photo_outlined),
+                  title: const Text('从图库选'),
+                  onTap: () async {
+                    final r = await ImagePickerService.pickViaGallery();
+                    if (sheetCtx.mounted) Navigator.pop(sheetCtx, r);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.camera_alt_outlined),
+                  title: const Text('拍照'),
+                  onTap: () async {
+                    final r = await ImagePickerService.pickViaCamera();
+                    if (sheetCtx.mounted) Navigator.pop(sheetCtx, r);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder_open_outlined),
+                  title: const Text('从文件选'),
+                  onTap: () async {
+                    final r = await ImagePickerService.pickViaFile();
+                    if (sheetCtx.mounted) Navigator.pop(sheetCtx, r);
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          );
+        },
+      );
+      if (picked != null && mounted) {
+        setState(() => _pendingImage = picked);
+      }
+    } catch (_) {
+      // ignore
+    } finally {
+      if (mounted) setState(() => _pickingImage = false);
+    }
   }
 
   Widget _buildEditor(BuildContext context, WidgetRef ref, Contact contact) {
@@ -337,6 +450,17 @@ class _ChatViewState extends ConsumerState<ChatView> {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Row(
               children: [
+                IconButton(
+                  tooltip: '选择图片',
+                  icon: _pickingImage
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add_photo_alternate_outlined),
+                  onPressed: _pickingImage ? null : () => _pickImage(context),
+                ),
                 IconButton(
                   tooltip: '收起',
                   icon: const Icon(Icons.keyboard_hide_outlined),
@@ -365,6 +489,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
             ),
           ),
         ),
+        if (_pendingImage != null) _pendingPreview(cs),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.all(8),
@@ -409,13 +534,34 @@ class _ChatViewState extends ConsumerState<ChatView> {
 
   Future<void> _send(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
+    final pending = _pendingImage;
+    if (trimmed.isEmpty && pending == null) return;
     final notifier = ref.read(appNotifierProvider.notifier);
+    final activeContact = ref
+        .read(appNotifierProvider)
+        .contacts
+        .firstWhere(
+          (c) => c.id == ref.read(appNotifierProvider).activeContactId,
+          orElse: () => _nullContact,
+        );
     _smallCtrl.clear();
     _bigCtrl.clear();
-    setState(() => _editing = false);
+    setState(() {
+      _editing = false;
+      _pendingImage = null;
+    });
     FocusScope.of(context).unfocus();
-    await notifier.sendMessage(trimmed);
+    ImageInput? imageInput;
+    if (pending != null && activeContact.id != '__null') {
+      final ext = extFromDataUrl(pending.dataUrl);
+      final fname = buildImageFilename(
+        activeContact.name,
+        DateTime.now().millisecondsSinceEpoch,
+        ext,
+      );
+      imageInput = ImageInput(pending.dataUrl, fname);
+    }
+    await notifier.sendMessage(trimmed, imageInput);
   }
 
   void _showPreview(BuildContext context, Contact contact, Message m) {
@@ -510,3 +656,13 @@ final Contact _nullContact = Contact(
   createdAt: 0,
   messageCount: 0,
 );
+
+Uint8List _dataUrlToBytes(String dataUrl) {
+  final comma = dataUrl.indexOf(',');
+  final b64 = comma >= 0 ? dataUrl.substring(comma + 1) : dataUrl;
+  try {
+    return base64Decode(b64);
+  } catch (_) {
+    return Uint8List(0);
+  }
+}
