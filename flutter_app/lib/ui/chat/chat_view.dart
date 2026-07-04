@@ -65,6 +65,32 @@ class _ChatViewState extends ConsumerState<ChatView> {
     final messages = state.messagesByContact[contact.id] ?? const <Message>[];
     _scrollToBottom();
 
+    // Handle inbound share intent: fill composer text + attach image.
+    final pending = state.pendingShare;
+    if (pending != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (pending.text != null && pending.text!.isNotEmpty) {
+          _smallCtrl.text = pending.text!;
+          _bigCtrl.text = pending.text!;
+        }
+        if (pending.imageDataUrl != null && pending.imageDataUrl!.isNotEmpty) {
+          final ext = extFromDataUrl(pending.imageDataUrl!);
+          final fname = buildImageFilename(
+            contact.name,
+            DateTime.now().millisecondsSinceEpoch,
+            ext,
+          );
+          setState(() {
+            _pendingImage =
+                PickedImage(dataUrl: pending.imageDataUrl!, filename: fname);
+          });
+        }
+        notifier.consumePendingShare();
+        FocusScope.of(context).requestFocus(FocusNode());
+      });
+    }
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(

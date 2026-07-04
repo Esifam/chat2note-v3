@@ -9,6 +9,7 @@ import '../domain/models.dart';
 import '../domain/search_hit.dart';
 import '../services/note_writer.dart';
 import '../services/openai_client.dart';
+import '../services/share_intent.dart';
 
 export '../domain/default_settings.dart'
     show
@@ -149,11 +150,44 @@ class AppNotifier extends StateNotifier<AppState> {
         allFilesGranted: granted,
         activeContactId: activeId,
       );
+
+      // On Android, check for an incoming share/process-text intent.
+      await _checkShareIntent();
     } catch (e) {
       // ignore: avoid_print
       print('hydrate failed: $e');
       state = state.copyWith(hydrated: true);
     }
+  }
+
+  Future<void> _checkShareIntent() async {
+    final payload = await ShareIntentService.getLaunchIntent();
+    if (payload == null) return;
+    if (payload.isEmpty) return;
+
+    // Open default contact's chat (if any), so the user can review the
+    // pending share before sending.
+    final def = _defaultContact();
+    if (def != null) {
+      state = state.copyWith(
+        activeContactId: def.id,
+        activeTab: TabKey.chat,
+      );
+      await loadMessages(def.id);
+    } else {
+      state = state.copyWith(activeTab: TabKey.chat);
+    }
+
+    state = state.copyWith(
+      pendingShare: PendingShare(
+        text: payload.text,
+        imageDataUrl: payload.image?.dataUrl,
+      ),
+    );
+
+    // Mark the launch intent as consumed so reopening the app from
+    // launcher won't re-trigger the same share.
+    await ShareIntentService.clearLaunchIntent();
   }
 
   // ---------- navigation ----------
