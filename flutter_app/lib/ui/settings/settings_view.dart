@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/default_settings.dart';
+import '../../services/note_writer.dart';
 import '../../services/openai_client.dart';
 import '../../state/app_state.dart';
 import '../../state/providers.dart';
@@ -24,6 +29,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   int _themeHue = 150;
   bool _saving = false;
   bool _testing = false;
+  bool _jsonOpen = false;
+  final _jsonCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -46,7 +53,120 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _model.dispose();
     _maxTokens.dispose();
     _systemPrompt.dispose();
+    _jsonCtrl.dispose();
     super.dispose();
+  }
+
+  // -------- JSON config editor --------
+
+  String _settingsToJsonString() {
+    final map = <String, dynamic>{
+      'apiKey': _apiKey.text.trim(),
+      'baseUrl': _baseUrl.text.trim().isEmpty
+          ? defaultBaseUrl
+          : _baseUrl.text.trim(),
+      'model': _model.text.trim().isEmpty
+          ? defaultModel
+          : _model.text.trim(),
+      'maxTokens': int.tryParse(_maxTokens.text.trim()) ?? defaultMaxTokens,
+      'systemPrompt': _systemPrompt.text.trim().isEmpty
+          ? defaultSystemPrompt
+          : _systemPrompt.text.trim(),
+      'temperature': _temperature,
+      'theme': _theme,
+      'themeHue': _themeHue,
+    };
+    return const JsonEncoder.withIndent('  ').convert(map);
+  }
+
+  Future<void> _loadJsonFromCurrent() async {
+    _jsonCtrl.text = _settingsToJsonString();
+    setState(() {});
+  }
+
+  Future<void> _loadJsonFromFile() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    if (result == null || result.files.isEmpty) return;
+    final path = result.files.first.path;
+    if (path == null) return;
+    final content = await File(path).readAsString();
+    _jsonCtrl.text = content;
+    setState(() {});
+  }
+
+  Future<void> _exportJsonToFile() async {
+    final root = await PermissionService.getExternalStoragePath();
+    if (root == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('无法获取存储路径，请先授权「所有文件访问」')));
+      }
+      return;
+    }
+    try {
+      final text = _jsonCtrl.text.isEmpty
+          ? _settingsToJsonString()
+          : _jsonCtrl.text;
+      final bytes = utf8.encode(text);
+      await NoteWriter.writeBytes(
+        folderPath: '$root/Documents',
+        filename: 'chat2note-config.json',
+        bytes: bytes,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已导出到 Documents/chat2note-config.json')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导出失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _applyJson() async {
+    if (_jsonCtrl.text.trim().isEmpty) return;
+    try {
+      final map = jsonDecode(_jsonCtrl.text) as Map<String, dynamic>;
+      final notifier = ref.read(appNotifierProvider.notifier);
+      await notifier.saveSettings(Settings(
+        apiKey: (map['apiKey'] as String?) ?? _apiKey.text.trim(),
+        baseUrl: (map['baseUrl'] as String?) ?? defaultBaseUrl,
+        model: (map['model'] as String?) ?? defaultModel,
+        maxTokens: (map['maxTokens'] as num?)?.toInt() ?? defaultMaxTokens,
+        systemPrompt:
+            (map['systemPrompt'] as String?) ?? defaultSystemPrompt,
+        temperature:
+            (map['temperature'] as num?)?.toDouble() ?? defaultTemperature,
+        theme: (map['theme'] as String?) ?? 'system',
+        themeHue: (map['themeHue'] as num?)?.toInt() ?? defaultThemeHue,
+      ));
+      // Sync local controllers with new values.
+      final s = ref.read(appNotifierProvider).settings;
+      _apiKey.text = s.apiKey;
+      _baseUrl.text = s.baseUrl;
+      _model.text = s.model;
+      _maxTokens.text = s.maxTokens.toString();
+      _systemPrompt.text = s.systemPrompt;
+      setState(() {
+        _temperature = s.temperature;
+        _theme = s.theme;
+        _themeHue = s.themeHue;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已应用 JSON 配置')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('解析失败：$e')));
+      }
+    }
   }
 
   Future<void> _save() async {
@@ -251,6 +371,80 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ),
           ]),
+
+          const SizedBox(height: 20),
+
+          // ----- 配置文件(JSON) -----
+          _sectionCard(context, '配置文件(JSON)', cs.surfaceContainerHigh,
+              children: [
+                InkWell(
+                  onTap: () {
+                    if (!_jsonOpen) _loadJsonFromCurrent();
+                    setState(() => _jsonOpen = !_jsonOpen);
+                  },
+                  child: Row(
+                    children: [
+                      Icon(_jsonOpen
+                          ? Icons.expand_less
+                          : Icons.expand_more),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          _jsonOpen ? '收起编辑' : '展开编辑 API 配置 JSON',
+                          style: TextStyle(
+                              color: cs.onSurface, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_jsonOpen) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _jsonCtrl,
+                    minLines: 6,
+                    maxLines: 20,
+                    style: const TextStyle(
+                        fontFamily: 'monospace', fontSize: 12),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: cs.surfaceContainerHighest,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                      hintText: '点击「读取当前」加载...',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _loadJsonFromCurrent,
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('读取当前'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _loadJsonFromFile,
+                        icon: const Icon(Icons.file_open_outlined, size: 18),
+                        label: const Text('导入文件'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _exportJsonToFile,
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: const Text('导出文件'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _applyJson,
+                        icon: const Icon(Icons.check, size: 18),
+                        label: const Text('应用'),
+                      ),
+                    ],
+                  ),
+                ],
+              ]),
 
           const SizedBox(height: 20),
 
