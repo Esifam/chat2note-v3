@@ -55,7 +55,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
             },
           ),
           IconButton(
-            tooltip: '添加联系人',
+            tooltip: '添加笔记',
             icon: const Icon(Icons.person_add_alt),
             onPressed: () => _openAddDialog(context),
           ),
@@ -68,7 +68,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
             child: TextField(
               controller: _searchCtrl,
               decoration: InputDecoration(
-                hintText: '搜索联系人...',
+                hintText: '搜索笔记...',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _search.isEmpty
                     ? null
@@ -211,13 +211,13 @@ class _AddressViewState extends ConsumerState<AddressView> {
                             itemBuilder: (_) => [
                               const PopupMenuItem(
                                   value: 'default',
-                                  child: Text('设为默认联系人')),
+                                  child: Text('设为默认笔记')),
                               const PopupMenuItem(
                                   value: 'rebind',
                                   child: Text('重新绑定文件夹')),
                               const PopupMenuItem(
                                   value: 'delete',
-                                  child: Text('删除联系人')),
+                                  child: Text('删除笔记')),
                             ],
                           ),
                           onTap: () => notifier.openContact(c.id),
@@ -247,8 +247,8 @@ class _AddressViewState extends ConsumerState<AddressView> {
     final res = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('删除联系人'),
-        content: Text('确定删除「$name」及其全部聊天记录？'),
+        title: const Text('删除笔记'),
+        content: Text('确定删除「$name」及其全部发送记录？'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -296,7 +296,7 @@ class _PermissionBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '笔记将保存到设备 Documents/<联系人名>/。',
+                  '笔记将保存到设备 Documents/<笔记名>/。',
                   style: TextStyle(
                       color: cs.onTertiaryContainer, fontSize: 12),
                 ),
@@ -343,7 +343,7 @@ class _EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              hasAny ? '没有匹配的联系人' : '还没有联系人',
+              hasAny ? '没有匹配的笔记' : '还没有笔记',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 4),
@@ -370,7 +370,7 @@ class _ContactsSearchDelegate extends SearchDelegate<String> {
   final List<Contact> contacts;
 
   @override
-  String get searchFieldLabel => '搜索联系人';
+  String get searchFieldLabel => '搜索笔记';
 
   @override
   List<Widget>? buildActions(BuildContext context) {

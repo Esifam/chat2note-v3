@@ -52,7 +52,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
     if (state.activeContactId == null || contact.id == '__null') {
       return Scaffold(
         appBar: AppBar(title: const Text('聊天')),
-        body: const Center(child: Text('请先在「地址」中添加联系人')),
+        body: const Center(child: Text('请先在「全部」中添加笔记')),
       );
     }
 
@@ -483,7 +483,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('清空聊天'),
-        content: const Text('确定清空该联系人的全部聊天？笔记文件不会被删除。'),
+        content: const Text('确定清空该笔记的全部发送记录？笔记文件不会被删除。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
