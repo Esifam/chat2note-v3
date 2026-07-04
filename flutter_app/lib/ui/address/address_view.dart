@@ -1,0 +1,416 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../state/app_state.dart';
+import '../../state/providers.dart';
+import 'add_contact_dialog.dart';
+
+class AddressView extends ConsumerStatefulWidget {
+  const AddressView({super.key});
+
+  @override
+  ConsumerState<AddressView> createState() => _AddressViewState();
+}
+
+class _AddressViewState extends ConsumerState<AddressView> {
+  final _searchCtrl = TextEditingController();
+  String _search = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(appNotifierProvider);
+    final notifier = ref.read(appNotifierProvider.notifier);
+    final cs = Theme.of(context).colorScheme;
+
+    final filtered = state.contacts.where((c) {
+      if (_search.isEmpty) return true;
+      final q = _search.toLowerCase();
+      return c.name.toLowerCase().contains(q) ||
+          (c.lastMessage ?? '').toLowerCase().contains(q);
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Chat2note'),
+        actions: [
+          IconButton(
+            tooltip: '搜索',
+            icon: const Icon(Icons.search),
+            onPressed: () async {
+              final picked = await showSearch<String>(
+                context: context,
+                delegate: _ContactsSearchDelegate(
+                  contacts: state.contacts,
+                ),
+              );
+              if (picked != null && picked.isNotEmpty && context.mounted) {
+                await notifier.openContact(picked);
+              }
+            },
+          ),
+          IconButton(
+            tooltip: '添加联系人',
+            icon: const Icon(Icons.person_add_alt),
+            onPressed: () => _openAddDialog(context),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: TextField(
+              controller: _searchCtrl,
+              decoration: InputDecoration(
+                hintText: '搜索联系人...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _search.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _search = '');
+                        },
+                      ),
+                filled: true,
+                fillColor: cs.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(28),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onChanged: (v) => setState(() => _search = v.trim()),
+            ),
+          ),
+          if (state.allFilesGranted == false)
+            _PermissionBanner(
+              onGrant: () => notifier.requestPermission(),
+              onRefresh: () => notifier.refreshPermission(),
+            ),
+          Expanded(
+            child: filtered.isEmpty
+                ? _EmptyState(hasAny: state.contacts.isNotEmpty)
+                : ListView.separated(
+                    padding: const EdgeInsets.only(bottom: 80),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
+                    itemBuilder: (context, i) {
+                      final c = filtered[i];
+                      return Dismissible(
+                        key: ValueKey(c.id),
+                        background: Container(
+                          color: cs.errorContainer,
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 24),
+                          child: Icon(Icons.delete, color: cs.onErrorContainer),
+                        ),
+                        direction: DismissDirection.endToStart,
+                        confirmDismiss: (_) async {
+                          return await _confirmDelete(context, c.name);
+                        },
+                        onDismissed: (_) =>
+                            notifier.deleteContact(c.id),
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: _hueColor(
+                              int.tryParse(c.color) ?? 150,
+                            ),
+                            child: Text(c.emoji, style: const TextStyle(fontSize: 22)),
+                          ),
+                          title: Row(
+                            children: [
+                              Text(c.name,
+                                  style: Theme.of(context).textTheme.bodyLarge),
+                              if (c.isDefault) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: cs.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '默认',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: cs.onSecondaryContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(Icons.folder_outlined,
+                                      size: 12,
+                                      color: cs.onSurfaceVariant),
+                                  const SizedBox(width: 3),
+                                  Expanded(
+                                    child: Text(
+                                      c.fileAddress,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                              color: cs.onSurfaceVariant),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if ((c.lastMessage ?? '').isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    c.lastMessage!,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                            color: cs.onSurfaceVariant),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          trailing: PopupMenuButton<String>(
+                            icon: const Icon(Icons.more_vert),
+                            onSelected: (v) async {
+                              if (v == 'default') {
+                                await notifier.setDefaultContact(c.id);
+                              } else if (v == 'delete') {
+                                if (await _confirmDelete(context, c.name)) {
+                                  await notifier.deleteContact(c.id);
+                                }
+                              } else if (v == 'rebind') {
+                                await notifier.rebindFolder(c.id);
+                                if (context.mounted) {
+ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('已重新绑定 文档/${c.name}')),
+                                    );
+                                }
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(
+                                  value: 'default',
+                                  child: Text('设为默认联系人')),
+                              const PopupMenuItem(
+                                  value: 'rebind',
+                                  child: Text('重新绑定文件夹')),
+                              const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('删除联系人')),
+                            ],
+                          ),
+                          onTap: () => notifier.openContact(c.id),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openAddDialog(context),
+        icon: const Icon(Icons.person_add_alt),
+        label: const Text('添加'),
+      ),
+    );
+  }
+
+  Future<void> _openAddDialog(BuildContext context) async {
+    await showDialog(
+      context: context,
+      builder: (_) => const AddContactDialog(),
+    );
+  }
+
+  Future<bool> _confirmDelete(BuildContext context, String name) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除联系人'),
+        content: Text('确定删除「$name」及其全部聊天记录？'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton.tonal(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
+}
+
+class _PermissionBanner extends StatelessWidget {
+  final VoidCallback onGrant;
+  final VoidCallback onRefresh;
+  const _PermissionBanner({required this.onGrant, required this.onRefresh});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      decoration: BoxDecoration(
+        color: cs.tertiaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.folder_shared_outlined, color: cs.onTertiaryContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '需要授予「所有文件访问」权限',
+                  style: TextStyle(
+                    color: cs.onTertiaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '笔记将保存到设备 Documents/<联系人名>/。',
+                  style: TextStyle(
+                      color: cs.onTertiaryContainer, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton(
+                onPressed: onGrant,
+                child: const Text('授予'),
+              ),
+              TextButton(
+                onPressed: onRefresh,
+                child: const Text('已授权？刷新'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  final bool hasAny;
+  const _EmptyState({required this.hasAny});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              hasAny ? Icons.search_off : Icons.people_outline,
+              size: 80,
+              color: cs.onSurfaceVariant,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              hasAny ? '没有匹配的联系人' : '还没有联系人',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              hasAny ? '试试换个关键词' : '点击右下角「添加」开始',
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Color _hueColor(int hue) {
+  return HSVColor.fromAHSV(1.0, hue.toDouble(), 0.4, 0.85).toColor();
+}
+
+class _ContactsSearchDelegate extends SearchDelegate<String> {
+  _ContactsSearchDelegate({
+    required this.contacts,
+  });
+
+  final List<Contact> contacts;
+
+  @override
+  String get searchFieldLabel => '搜索联系人';
+
+  @override
+  List<Widget>? buildActions(BuildContext context) {
+    return [
+      IconButton(icon: const Icon(Icons.clear), onPressed: () => query = ''),
+    ];
+  }
+
+  @override
+  Widget? buildLeading(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.arrow_back),
+      onPressed: () => close(context, ''),
+    );
+  }
+
+  @override
+  Widget buildResults(BuildContext context) => _buildList(context);
+
+  @override
+  Widget buildSuggestions(BuildContext context) => _buildList(context);
+
+  Widget _buildList(BuildContext context) {
+    final q = query.toLowerCase();
+    final filtered = contacts.where((c) {
+      if (q.isEmpty) return true;
+      return c.name.toLowerCase().contains(q) ||
+          (c.lastMessage ?? '').toLowerCase().contains(q);
+    }).toList();
+    return ListView.builder(
+      itemCount: filtered.length,
+      itemBuilder: (context, i) {
+        final c = filtered[i];
+        return ListTile(
+          leading: CircleAvatar(
+            backgroundColor: _hueColor(int.tryParse(c.color) ?? 150),
+            child: Text(c.emoji, style: const TextStyle(fontSize: 22)),
+          ),
+          title: Text(c.name),
+          subtitle: Text(c.fileAddress),
+          onTap: () => close(context, c.id),
+        );
+      },
+    );
+  }
+}

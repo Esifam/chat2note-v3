@@ -1,0 +1,239 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import '../domain/default_settings.dart';
+import '../domain/models.dart';
+
+const String _settingsKey = 'app-settings';
+
+class DatabaseService {
+  DatabaseService._(this._db);
+
+  final Database _db;
+
+  static Future<DatabaseService> open() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File(p.join(dir.path, 'chat2note.db'));
+    final db = sqlite3.open(file.path);
+
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS contacts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        emoji TEXT NOT NULL,
+        color TEXT NOT NULL,
+        file_address TEXT NOT NULL,
+        has_dir_handle INTEGER NOT NULL DEFAULT 0,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        last_message TEXT,
+        last_message_at INTEGER,
+        message_count INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY,
+        contact_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        file_name TEXT,
+        saved INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'done',
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        image_path TEXT,
+        image_preview TEXT
+      )
+    ''');
+    db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_messages_contact ON messages(contact_id)');
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    ''');
+
+    return DatabaseService._(db);
+  }
+
+  void close() => _db.dispose();
+
+  // ---------------- Contacts ----------------
+
+  List<Contact> getAllContacts() {
+    final rows = _db.select('SELECT * FROM contacts ORDER BY created_at DESC');
+    return rows.map(_contactFromRow).toList();
+  }
+
+  Future<void> putContact(Contact c) async {
+    _db.execute('''
+      INSERT INTO contacts (
+        id, name, emoji, color, file_address, has_dir_handle,
+        is_default, created_at, last_message, last_message_at,
+        message_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name=excluded.name,
+        emoji=excluded.emoji,
+        color=excluded.color,
+        file_address=excluded.file_address,
+        has_dir_handle=excluded.has_dir_handle,
+        is_default=excluded.is_default,
+        created_at=excluded.created_at,
+        last_message=excluded.last_message,
+        last_message_at=excluded.last_message_at,
+        message_count=excluded.message_count
+    ''', [
+      c.id,
+      c.name,
+      c.emoji,
+      c.color,
+      c.fileAddress,
+      c.hasDirHandle ? 1 : 0,
+      c.isDefault ? 1 : 0,
+      c.createdAt,
+      c.lastMessage,
+      c.lastMessageAt,
+      c.messageCount,
+    ]);
+  }
+
+  Future<void> deleteContact(String id) async {
+    _db.execute('DELETE FROM messages WHERE contact_id = ?', [id]);
+    _db.execute('DELETE FROM contacts WHERE id = ?', [id]);
+  }
+
+  // ---------------- Messages ----------------
+
+  List<Message> getMessagesByContact(String contactId) {
+    final rows = _db.select(
+        'SELECT * FROM messages WHERE contact_id = ? ORDER BY created_at ASC',
+        [contactId]);
+    return rows.map(_messageFromRow).toList();
+  }
+
+  List<Message> getAllMessages() {
+    final rows = _db.select('SELECT * FROM messages ORDER BY created_at DESC');
+    return rows.map(_messageFromRow).toList();
+  }
+
+  Future<void> putMessage(Message m) async {
+    _db.execute('''
+      INSERT INTO messages (
+        id, contact_id, role, content, file_name, saved, status, error,
+        created_at, image_path, image_preview
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        contact_id=excluded.contact_id,
+        role=excluded.role,
+        content=excluded.content,
+        file_name=excluded.file_name,
+        saved=excluded.saved,
+        status=excluded.status,
+        error=excluded.error,
+        created_at=excluded.created_at,
+        image_path=excluded.image_path,
+        image_preview=excluded.image_preview
+    ''', [
+      m.id,
+      m.contactId,
+      messageRoleToString(m.role),
+      m.content,
+      m.fileName,
+      m.saved ? 1 : 0,
+      messageStatusToString(m.status),
+      m.error,
+      m.createdAt,
+      m.imagePath,
+      m.imagePreview,
+    ]);
+  }
+
+  Future<void> deleteMessage(String id) async {
+    _db.execute('DELETE FROM messages WHERE id = ?', [id]);
+  }
+
+  // ---------------- Settings ----------------
+
+  Settings? getSettings() {
+    final rows =
+        _db.select('SELECT value FROM settings WHERE key = ?', [_settingsKey]);
+    if (rows.isEmpty) return null;
+    return _settingsFromJson(rows.first['value'] as String);
+  }
+
+  Future<void> saveSettings(Settings s) async {
+    _db.execute('''
+      INSERT INTO settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value
+    ''', [_settingsKey, _settingsToJson(s)]);
+  }
+
+  // -------- helpers --------
+
+  Contact _contactFromRow(Row r) {
+    return Contact(
+      id: r['id'] as String,
+      name: r['name'] as String,
+      emoji: r['emoji'] as String,
+      color: r['color'] as String,
+      fileAddress: r['file_address'] as String,
+      hasDirHandle: (r['has_dir_handle'] as int) == 1,
+      isDefault: (r['is_default'] as int) == 1,
+      createdAt: r['created_at'] as int,
+      lastMessage: r['last_message'] as String?,
+      lastMessageAt: r['last_message_at'] as int?,
+      messageCount: r['message_count'] as int,
+    );
+  }
+
+  Message _messageFromRow(Row r) {
+    return Message(
+      id: r['id'] as String,
+      contactId: r['contact_id'] as String,
+      role: parseMessageRole(r['role'] as String),
+      content: (r['content'] as String?) ?? '',
+      fileName: r['file_name'] as String?,
+      saved: (r['saved'] as int) == 1,
+      status: parseMessageStatus(r['status'] as String),
+      error: r['error'] as String?,
+      createdAt: r['created_at'] as int,
+      imagePath: r['image_path'] as String?,
+      imagePreview: r['image_preview'] as String?,
+    );
+  }
+}
+
+String _settingsToJson(Settings s) {
+  final map = <String, dynamic>{
+    'apiKey': s.apiKey,
+    'baseUrl': s.baseUrl,
+    'model': s.model,
+    'maxTokens': s.maxTokens,
+    'systemPrompt': s.systemPrompt,
+    'temperature': s.temperature,
+    'theme': s.theme,
+    'themeHue': s.themeHue,
+  };
+  return jsonEncode(map);
+}
+
+Settings _settingsFromJson(String raw) {
+  final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  return Settings(
+    apiKey: (map['apiKey'] as String?) ?? '',
+    baseUrl: (map['baseUrl'] as String?) ?? defaultBaseUrl,
+    model: (map['model'] as String?) ?? defaultModel,
+    maxTokens: (map['maxTokens'] as num?)?.toInt() ?? defaultMaxTokens,
+    systemPrompt: (map['systemPrompt'] as String?) ?? defaultSystemPrompt,
+    temperature: (map['temperature'] as num?)?.toDouble() ?? defaultTemperature,
+    theme: (map['theme'] as String?) ?? defaultTheme,
+    themeHue: (map['themeHue'] as num?)?.toInt() ?? defaultThemeHue,
+  );
+}

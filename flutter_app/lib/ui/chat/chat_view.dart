@@ -1,0 +1,471 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../domain/models.dart';
+import '../../state/app_state.dart';
+import '../../state/providers.dart';
+import 'message_bubble.dart';
+
+class ChatView extends ConsumerStatefulWidget {
+  const ChatView({super.key});
+
+  @override
+  ConsumerState<ChatView> createState() => _ChatViewState();
+}
+
+class _ChatViewState extends ConsumerState<ChatView> {
+  final _smallCtrl = TextEditingController();
+  final _bigCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+  bool _editing = false;
+  String? _deleteTarget;
+
+  @override
+  void dispose() {
+    _smallCtrl.dispose();
+    _bigCtrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(appNotifierProvider);
+    final notifier = ref.read(appNotifierProvider.notifier);
+    final cs = Theme.of(context).colorScheme;
+
+    final contact = state.contacts
+        .firstWhere((c) => c.id == state.activeContactId, orElse: () => _nullContact);
+    if (state.activeContactId == null || contact.id == '__null') {
+      return Scaffold(
+        appBar: AppBar(title: const Text('聊天')),
+        body: const Center(child: Text('请先在「地址」中添加联系人')),
+      );
+    }
+
+    final messages = state.messagesByContact[contact.id] ?? const <Message>[];
+    _scrollToBottom();
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => notifier.setActiveTab(TabKey.address),
+        ),
+        title: Row(
+          children: [
+            CircleAvatar(
+              backgroundColor:
+                  HSVColor.fromAHSV(1.0, (int.tryParse(contact.color) ?? 150).toDouble(), 0.4, 0.85)
+                      .toColor(),
+              child: Text(contact.emoji, style: const TextStyle(fontSize: 18)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(contact.name,
+                      style: Theme.of(context).textTheme.titleMedium),
+                  Row(children: [
+                    Icon(Icons.folder_outlined, size: 12, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 3),
+                    Expanded(
+                      child: Text(
+                        contact.fileAddress,
+                        style: TextStyle(
+                            fontSize: 11, color: cs.onSurfaceVariant),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              onSelected: (v) async {
+                if (v == 'clear') {
+                  final ok = await _confirmClear(context);
+                  if (ok) await notifier.clearChat(contact.id);
+                } else if (v == 'rebind') {
+                  await notifier.rebindFolder(contact.id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('已重新绑定 ${contact.fileAddress}')),
+                    );
+                  }
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'clear', child: Text('清空聊天')),
+                const PopupMenuItem(value: 'rebind', child: Text('重新绑定文件夹')),
+              ],
+            ),
+          ],
+        ),
+      ),
+      body: _editing
+          ? _buildEditor(context, ref, contact)
+          : Column(
+              children: [
+                if (!state.allFilesGranted)
+                  _permBanner(context,
+                      grant: () => notifier.requestPermission(),
+                      refresh: () => notifier.refreshPermission()),
+                Expanded(
+                  child: messages.isEmpty
+                      ? _welcome(cs)
+                      : ListView.builder(
+                          controller: _scrollCtrl,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          itemCount: messages.length,
+                          itemBuilder: (context, i) {
+                            final m = messages[i];
+                            return MessageBubble(
+                              message: m,
+                              onPreview: m.role == MessageRole.assistant && m.content.isNotEmpty
+                                  ? () => _showPreview(context, contact, m)
+                                  : null,
+                              onCopy: m.content.isNotEmpty
+                                  ? () async {
+                                      await Clipboard.setData(
+                                          ClipboardData(text: m.content));
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text('已复制内容')));
+                                      }
+                                    }
+                                  : null,
+                              onReSave: m.role == MessageRole.assistant &&
+                                      m.content.isNotEmpty
+                                  ? () {
+                                      notifier.reSaveMd(m.id);
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(SnackBar(
+                                              content: Text(
+                                                  '已重新保存 ${m.fileName ?? ""}')));
+                                    }
+                                  : null,
+                              onRetry: m.role == MessageRole.assistant
+                                  ? () => notifier.retryMessage(m.id)
+                                  : null,
+                              onDelete: () =>
+                                  setState(() => _deleteTarget = m.id),
+                            );
+                          },
+                        ),
+                ),
+                if (_deleteTarget != null)
+                  _deleteDialog(context, ref, contact, _deleteTarget!),
+                _buildComposer(context, ref, contact),
+              ],
+            ),
+    );
+  }
+
+  Widget _welcome(ColorScheme cs) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.chat_bubble_outline_rounded,
+                size: 80, color: cs.onSurfaceVariant),
+            const SizedBox(height: 16),
+            Text('发送任意文字或想法',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text('AI 会自动整理为 Obsidian Markdown 笔记',
+                style: TextStyle(color: cs.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _permBanner(BuildContext context,
+      {required VoidCallback grant, required VoidCallback refresh}) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: cs.tertiaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(children: [
+        Icon(Icons.folder_shared_outlined, color: cs.onTertiaryContainer),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '笔记保存需要「所有文件访问」权限',
+            style: TextStyle(color: cs.onTertiaryContainer, fontSize: 12),
+          ),
+        ),
+        FilledButton(onPressed: grant, child: const Text('授予')),
+        TextButton(onPressed: refresh, child: const Text('已授权')),
+      ]),
+    );
+  }
+
+  Widget _buildComposer(BuildContext context, WidgetRef ref, Contact contact) {
+    final cs = Theme.of(context).colorScheme;
+    final sending = ref.watch(appNotifierProvider.select((s) => s.sending));
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(8, 6, 8, 6 + MediaQuery.viewInsetsOf(context).bottom),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            IconButton(
+              tooltip: '展开编辑',
+              icon: const Icon(Icons.keyboard_alt_outlined),
+              onPressed: () {
+                _bigCtrl.text = _smallCtrl.text;
+                setState(() => _editing = true);
+              },
+            ),
+            Expanded(
+              child: TextField(
+                controller: _smallCtrl,
+                minLines: 1,
+                maxLines: 5,
+                enabled: !sending,
+                textInputAction: TextInputAction.send,
+                decoration: InputDecoration(
+                  hintText: '输入内容（回车发送）',
+                  filled: true,
+                  fillColor: cs.surfaceContainerHighest,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(24),
+                    borderSide: BorderSide.none,
+                  ),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                ),
+                onSubmitted: sending ? null : (v) => _send(v),
+              ),
+            ),
+            const SizedBox(width: 6),
+            sending
+                ? Container(
+                    padding: const EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+                    ),
+                  )
+                : IconButton.filled(
+                    icon: const Icon(Icons.send),
+                    onPressed: () => _send(_smallCtrl.text),
+                  ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditor(BuildContext context, WidgetRef ref, Contact contact) {
+    final cs = Theme.of(context).colorScheme;
+    final sending = ref.watch(appNotifierProvider.select((s) => s.sending));
+
+    return Column(
+      children: [
+        Material(
+          color: cs.surfaceContainerHighest,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: '收起',
+                  icon: const Icon(Icons.keyboard_hide_outlined),
+                  onPressed: () {
+                    _smallCtrl.text = _bigCtrl.text;
+                    setState(() => _editing = false);
+                  },
+                ),
+                Expanded(
+                  child: Text(
+                    '编辑（字数 ${_bigCtrl.text.characters.length}）',
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: sending ? null : () => _send(_bigCtrl.text),
+                  icon: sending
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send),
+                  label: const Text('发送'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: TextField(
+              controller: _bigCtrl,
+              autofocus: true,
+              expands: true,
+              maxLines: null,
+              minLines: null,
+              textAlignVertical: TextAlignVertical.top,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              decoration: InputDecoration(
+                hintText: '在这里写下你的想法...',
+                filled: true,
+                fillColor: cs.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: cs.outline),
+                ),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '提示：长篇内容编辑，回车换行',
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _send(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final notifier = ref.read(appNotifierProvider.notifier);
+    _smallCtrl.clear();
+    _bigCtrl.clear();
+    setState(() => _editing = false);
+    FocusScope.of(context).unfocus();
+    await notifier.sendMessage(trimmed);
+  }
+
+  void _showPreview(BuildContext context, Contact contact, Message m) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: SizedBox(
+          width: double.maxFinite,
+          height: MediaQuery.of(context).size.height * 0.85,
+          child: Column(
+            children: [
+              ListTile(
+                title: Text(m.fileName ?? 'Preview'),
+                trailing: IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context)),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    SelectableText(m.content,
+                        style: const TextStyle(
+                            fontFamily: 'monospace', fontSize: 12)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _deleteDialog(
+      BuildContext context, WidgetRef ref, Contact contact, String id) {
+    Future.microtask(() async {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('删除该条对话'),
+          content: const Text('确定删除这条消息及其对应的提问吗？'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton.tonal(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('删除')),
+          ],
+        ),
+      );
+      if (ok == true) {
+        await ref.read(appNotifierProvider.notifier).deleteMessagePair(id);
+      }
+      if (mounted) setState(() => _deleteTarget = null);
+    });
+    return const SizedBox.shrink();
+  }
+
+  Future<bool> _confirmClear(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清空聊天'),
+        content: const Text('确定清空该联系人的全部聊天？笔记文件不会被删除。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton.tonal(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('清空')),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+}
+
+// Avoid null-check overhead: sentinel for "no active contact".
+final Contact _nullContact = Contact(
+  id: '__null',
+  name: '',
+  emoji: '',
+  color: '0',
+  fileAddress: '',
+  hasDirHandle: false,
+  isDefault: false,
+  createdAt: 0,
+  messageCount: 0,
+);
