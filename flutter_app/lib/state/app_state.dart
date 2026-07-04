@@ -6,6 +6,7 @@ import '../data/database.dart';
 import '../domain/default_settings.dart';
 import '../domain/filename.dart';
 import '../domain/models.dart';
+import '../domain/search_hit.dart';
 import '../services/note_writer.dart';
 import '../services/openai_client.dart';
 
@@ -16,6 +17,7 @@ export '../domain/default_settings.dart'
         avatarEmojis,
         avatarHues;
 export '../domain/models.dart' show Contact, Message, Settings;
+export '../domain/search_hit.dart' show MessageSearchHit;
 export '../services/openai_client.dart' show ImageInput, ApiException;
 
 enum TabKey { address, chat, settings }
@@ -36,6 +38,7 @@ class AppState {
   final bool sending;
   final PendingShare? pendingShare;
   final bool allFilesGranted;
+  final List<MessageSearchHit> searchHits;
 
   const AppState({
     this.hydrated = false,
@@ -56,6 +59,7 @@ class AppState {
     this.sending = false,
     this.pendingShare,
     this.allFilesGranted = false,
+    this.searchHits = const [],
   });
 
   AppState copyWith({
@@ -69,6 +73,8 @@ class AppState {
     PendingShare? pendingShare,
     bool clearPendingShare = false,
     bool? allFilesGranted,
+    List<MessageSearchHit>? searchHits,
+    bool clearSearchHits = false,
   }) {
     return AppState(
       hydrated: hydrated ?? this.hydrated,
@@ -81,6 +87,7 @@ class AppState {
       pendingShare:
           clearPendingShare ? null : pendingShare ?? this.pendingShare,
       allFilesGranted: allFilesGranted ?? this.allFilesGranted,
+      searchHits: clearSearchHits ? const [] : searchHits ?? this.searchHits,
     );
   }
 }
@@ -543,6 +550,53 @@ class AppNotifier extends StateNotifier<AppState> {
     final filename =
         msg.fileName ?? buildMdFilename(contact.name, msg.createdAt);
     await _trySaveMd(contact, filename, msg.content, msg);
+  }
+
+  // ---------- search ----------
+
+  /// Full-text search across all messages. Clears hits if [query] is empty.
+  Future<void> searchMessages(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) {
+      state = state.copyWith(clearSearchHits: true);
+      return;
+    }
+    final msgs = db.searchMessages(q);
+    final contacts = state.contacts;
+    final hits = <MessageSearchHit>[];
+    for (final m in msgs) {
+      if (m.content.isEmpty) continue;
+      Contact? contact;
+      for (final c in contacts) {
+        if (c.id == m.contactId) {
+          contact = c;
+          break;
+        }
+      }
+      if (contact == null) continue;
+      hits.add(MessageSearchHit(
+        message: m,
+        contact: contact,
+        snippet: _makeSnippet(m.content, q),
+      ));
+    }
+    state = state.copyWith(searchHits: hits);
+  }
+
+  static String _makeSnippet(String content, String query) {
+    final lower = content.toLowerCase();
+    final q = query.toLowerCase();
+    final idx = lower.indexOf(q);
+    if (idx == -1) {
+      final trimmed = content.replaceAll(RegExp(r'\s+'), ' ').trim();
+      return trimmed.length > 80 ? '${trimmed.substring(0, 80)}…' : trimmed;
+    }
+    final start = (idx - 30).clamp(0, content.length);
+    final end = (idx + q.length + 40).clamp(0, content.length);
+    var snippet = content.substring(start, end).replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (start > 0) snippet = '…$snippet';
+    if (end < content.length) snippet = '$snippet…';
+    return snippet;
   }
 
   // ---------- share ----------

@@ -77,6 +77,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
                         onPressed: () {
                           _searchCtrl.clear();
                           setState(() => _search = '');
+                          notifier.searchMessages('');
                         },
                       ),
                 filled: true,
@@ -87,7 +88,10 @@ class _AddressViewState extends ConsumerState<AddressView> {
                 ),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 8),
               ),
-              onChanged: (v) => setState(() => _search = v.trim()),
+              onChanged: (v) {
+              setState(() => _search = v.trim());
+              notifier.searchMessages(_search);
+            },
             ),
           ),
           if (state.allFilesGranted == false)
@@ -96,9 +100,12 @@ class _AddressViewState extends ConsumerState<AddressView> {
               onRefresh: () => notifier.refreshPermission(),
             ),
           Expanded(
-            child: filtered.isEmpty
-                ? _EmptyState(hasAny: state.contacts.isNotEmpty)
-                : ListView.separated(
+            child: _search.isNotEmpty
+                ? _buildSearchResults(
+                    context, ref, filtered, state.searchHits, _search)
+                : filtered.isEmpty
+                    ? _EmptyState(hasAny: state.contacts.isNotEmpty)
+                    : ListView.separated(
                     padding: const EdgeInsets.only(bottom: 80),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
@@ -322,6 +329,113 @@ class _PermissionBanner extends StatelessWidget {
     );
   }
 }
+
+Widget _buildSearchResults(
+    BuildContext context,
+    WidgetRef ref,
+    List<Contact> matchedContacts,
+    List<MessageSearchHit> hits,
+    String search,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final notifier = ref.read(appNotifierProvider.notifier);
+
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 80),
+      children: [
+        if (matchedContacts.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Text(
+              '笔记',
+              style: TextStyle(
+                color: cs.onSurfaceVariant,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ...matchedContacts.map((c) => ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: _hueColor(int.tryParse(c.color) ?? 150),
+                  child: Text(c.emoji, style: const TextStyle(fontSize: 22)),
+                ),
+                title: Text(c.name),
+                subtitle: Text(c.fileAddress),
+                onTap: () => notifier.openContact(c.id),
+              )),
+          const SizedBox(height: 8),
+        ],
+        if (hits.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Text(
+              '发送记录',
+              style: TextStyle(
+                color: cs.onSurfaceVariant,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ...hits.map((h) {
+            return ListTile(
+              leading: CircleAvatar(
+                backgroundColor: _hueColor(int.tryParse(h.contact.color) ?? 150),
+                child:
+                    Text(h.contact.emoji, style: const TextStyle(fontSize: 22)),
+              ),
+              title: Text(h.contact.name),
+              subtitle: _highlight(context, h.snippet, search),
+              onTap: () => notifier.openContact(h.contact.id),
+            );
+          }),
+        ] else ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                '没有匹配的发送记录',
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _highlight(BuildContext context, String snippet, String query) {
+    final q = query.toLowerCase();
+    final cs = Theme.of(context).colorScheme;
+    if (q.isEmpty) {
+      return Text(snippet, maxLines: 2, overflow: TextOverflow.ellipsis);
+    }
+    final lower = snippet.toLowerCase();
+    final start = lower.indexOf(q);
+    if (start < 0) {
+      return Text(snippet, maxLines: 2, overflow: TextOverflow.ellipsis);
+    }
+    return RichText(
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      text: TextSpan(
+        style: Theme.of(context).textTheme.bodySmall,
+        children: [
+          TextSpan(text: snippet.substring(0, start)),
+          TextSpan(
+            text: snippet.substring(start, start + query.length),
+            style: TextStyle(
+              color: cs.onPrimary,
+              backgroundColor: cs.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          TextSpan(text: snippet.substring(start + query.length)),
+        ],
+      ),
+    );
+  }
 
 class _EmptyState extends StatelessWidget {
   final bool hasAny;

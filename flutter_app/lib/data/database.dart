@@ -134,6 +134,17 @@ class DatabaseService {
     return rows.map(_messageFromRow).toList();
   }
 
+  /// Full-text search on message content (LIKE-based, limited to 200 hits).
+  List<Message> searchMessages(String query) {
+    final q = query.trim();
+    if (q.isEmpty) return const <Message>[];
+    final rows = _db.select(
+      'SELECT * FROM messages WHERE content LIKE ? ORDER BY created_at DESC LIMIT 200',
+      ['%$q%'],
+    );
+    return rows.map(_messageFromRow).toList();
+  }
+
   Future<void> putMessage(Message m) async {
     _db.execute('''
       INSERT INTO messages (
