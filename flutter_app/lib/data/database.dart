@@ -27,6 +27,7 @@ class DatabaseService {
         emoji TEXT NOT NULL,
         color TEXT NOT NULL,
         file_address TEXT NOT NULL,
+        folder_path TEXT,
         has_dir_handle INTEGER NOT NULL DEFAULT 0,
         is_default INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
@@ -35,6 +36,14 @@ class DatabaseService {
         message_count INTEGER NOT NULL DEFAULT 0
       )
     ''');
+    // Migration: add folder_path column for existing DBs.
+    final cols = db
+        .select("PRAGMA table_info(contacts)")
+        .map((r) => r['name'] as String)
+        .toSet();
+    if (!cols.contains('folder_path')) {
+      db.execute('ALTER TABLE contacts ADD COLUMN folder_path TEXT');
+    }
     db.execute('''
       CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY,
@@ -74,15 +83,16 @@ class DatabaseService {
   Future<void> putContact(Contact c) async {
     _db.execute('''
       INSERT INTO contacts (
-        id, name, emoji, color, file_address, has_dir_handle,
+        id, name, emoji, color, file_address, folder_path, has_dir_handle,
         is_default, created_at, last_message, last_message_at,
         message_count
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name=excluded.name,
         emoji=excluded.emoji,
         color=excluded.color,
         file_address=excluded.file_address,
+        folder_path=excluded.folder_path,
         has_dir_handle=excluded.has_dir_handle,
         is_default=excluded.is_default,
         created_at=excluded.created_at,
@@ -95,6 +105,7 @@ class DatabaseService {
       c.emoji,
       c.color,
       c.fileAddress,
+      c.folderPath,
       c.hasDirHandle ? 1 : 0,
       c.isDefault ? 1 : 0,
       c.createdAt,
@@ -184,6 +195,7 @@ class DatabaseService {
       emoji: r['emoji'] as String,
       color: r['color'] as String,
       fileAddress: r['file_address'] as String,
+      folderPath: r['folder_path'] as String?,
       hasDirHandle: (r['has_dir_handle'] as int) == 1,
       isDefault: (r['is_default'] as int) == 1,
       createdAt: r['created_at'] as int,

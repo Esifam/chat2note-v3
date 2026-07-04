@@ -1,5 +1,6 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/database.dart';
 import '../domain/default_settings.dart';
@@ -184,19 +185,22 @@ class AppNotifier extends StateNotifier<AppState> {
 
   Future<Contact> addContact({
     required String name,
+    required String folderPath,
     String? emoji,
     bool makeDefault = false,
   }) async {
     final id = const Uuid().v4();
     final isFirst = state.contacts.isEmpty;
     final isDefault = makeDefault || isFirst;
+    final display = _displayPath(folderPath);
 
     final contact = Contact(
       id: id,
       name: name.trim(),
       emoji: emoji ?? _randomEmoji(),
       color: _randomHue().toString(),
-      fileAddress: '文档/${name.trim()}',
+      fileAddress: display,
+      folderPath: folderPath,
       hasDirHandle: true,
       isDefault: isDefault,
       createdAt: DateTime.now().millisecondsSinceEpoch,
@@ -267,13 +271,17 @@ class AppNotifier extends StateNotifier<AppState> {
     state = state.copyWith(contacts: next);
   }
 
-  /// Re-bind folder: on native it's always auto Documents/<name>, so just ensure labels.
+  /// Re-bind folder: opens a system directory picker, persists absolute folderPath.
+/// Returns true on success, false if user cancelled.
   Future<bool> rebindFolder(String id) async {
+    final folderPath = await _pickFolder();
+    if (folderPath == null) return false;
     final next = state.contacts.map((c) {
       if (c.id == id) {
         return c.copyWith(
           hasDirHandle: true,
-          fileAddress: '文档/${c.name}',
+          folderPath: folderPath,
+          fileAddress: _displayPath(folderPath),
         );
       }
       return c;
@@ -282,6 +290,24 @@ class AppNotifier extends StateNotifier<AppState> {
     await db.putContact(updated);
     state = state.copyWith(contacts: next);
     return true;
+  }
+
+  /// Launches the native directory picker. Returns the absolute path or null on cancel.
+  Future<String?> _pickFolder() async {
+    try {
+      final result = await FilePicker.platform.getDirectoryPath();
+      return result;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Builds a concise display string for an absolute path (e.g. last 2 segments).
+  String _displayPath(String absPath) {
+    final norm = absPath.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    final parts = norm.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.length <= 1) return absPath;
+    return parts.sublist(parts.length - 2).join('/');
   }
 
   // ---------- messages ----------
@@ -301,16 +327,18 @@ class AppNotifier extends StateNotifier<AppState> {
     final contact = state.contacts.firstWhere((c) => c.id == contactId,
         orElse: () => throw StateError('contact missing'));
     if (state.sending) return;
+    if (contact.folderPath == null || contact.folderPath!.isEmpty) {
+      throw StateError('当前笔记未绑定保存文件夹，请先点击「重新绑定」选择文件夹');
+    }
 
-    // Save image (if any) to contact folder
+    // Save image (if any) to the contact's bound folderPath.
     String? imagePath;
     String? imagePreview;
-    if (image != null && _extStorageRoot != null) {
+    if (image != null && contact.folderPath != null) {
       try {
         final path = await NoteWriter.saveImageFromDataUrl(
-          contactName: contact.name,
+          folderPath: contact.folderPath!,
           dataUrl: image.dataUrl,
-          extRoot: _extStorageRoot!,
         );
         imagePath = path.split('/').last;
         imagePreview = image.dataUrl;
@@ -635,15 +663,13 @@ class AppNotifier extends StateNotifier<AppState> {
     final cid = contact.id;
     bool saved = false;
     try {
-      if (_extStorageRoot == null) {
-        _extStorageRoot = await PermissionService.getExternalStoragePath();
-      }
-      if (_extStorageRoot != null) {
+      if (contact.folderPath == null || contact.folderPath!.isEmpty) {
+        saved = false;
+      } else {
         await NoteWriter.saveMdNote(
-          contactName: contact.name,
+          folderPath: contact.folderPath!,
           filename: filename,
           content: content,
-          extRoot: _extStorageRoot!,
         );
         saved = true;
       }

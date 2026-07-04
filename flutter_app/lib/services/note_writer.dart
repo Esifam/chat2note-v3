@@ -38,45 +38,54 @@ class PermissionService {
 }
 
 class NoteWriter {
-  /// Ensures the contact's notes folder exists under Documents and returns its path.
-  static Future<String> ensureContactDir(String contactName, String extRoot) async {
-    final folder = sanitizeFilename(contactName);
-    final dirPath = '$extRoot/Documents/$folder';
-    final dir = Directory(dirPath);
+  /// Ensures a directory exists (creates recursively if missing). Returns same path.
+  static Future<String> ensureDir(String folderPath) async {
+    final dir = Directory(folderPath);
     if (!dir.existsSync()) {
       await dir.create(recursive: true);
     }
-    return dirPath;
+    return folderPath;
   }
 
-  /// Writes a Markdown note into the contact folder. Returns the absolute file path.
+  /// Writes a Markdown note into [folderPath]. Returns the absolute file path.
   static Future<String> saveMdNote({
-    required String contactName,
+    required String folderPath,
     required String filename,
     required String content,
-    required String extRoot,
   }) async {
-    final dirPath = await ensureContactDir(contactName, extRoot);
-    final file = File('$dirPath/$filename');
+    await ensureDir(folderPath);
+    final file = File('$folderPath/$filename');
     await file.writeAsString(content, mode: FileMode.writeOnly);
     return file.path;
   }
 
-  /// Writes an image (from base64 data URL) into the contact folder.
+  /// Writes an image (from base64 data URL) into [folderPath].
   /// Returns the absolute file path.
   static Future<String> saveImageFromDataUrl({
-    required String contactName,
+    required String folderPath,
     required String dataUrl,
-    required String extRoot,
+    String? filename,
   }) async {
     final ext = extFromDataUrl(dataUrl);
     final now = DateTime.now().millisecondsSinceEpoch;
-    final filename = buildImageFilename(contactName, now, ext);
-    final dirPath = await ensureContactDir(contactName, extRoot);
+    final fname = filename ?? buildImageFilename(folderPath.split('/').last, now, ext);
+    await ensureDir(folderPath);
     final commaIdx = dataUrl.indexOf(',');
     final base64 = commaIdx >= 0 ? dataUrl.substring(commaIdx + 1) : dataUrl;
     final bytes = base64Decode(base64.replaceAll(RegExp(r'\s'), ''));
-    final file = File('$dirPath/$filename');
+    final file = File('$folderPath/$fname');
+    await file.writeAsBytes(bytes, mode: FileMode.writeOnly);
+    return file.path;
+  }
+
+  /// Writes arbitrary bytes to [folderPath]/[filename]. Used by config export etc.
+  static Future<String> writeBytes({
+    required String folderPath,
+    required String filename,
+    required List<int> bytes,
+  }) async {
+    await ensureDir(folderPath);
+    final file = File('$folderPath/$filename');
     await file.writeAsBytes(bytes, mode: FileMode.writeOnly);
     return file.path;
   }

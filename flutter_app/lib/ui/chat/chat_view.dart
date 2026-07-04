@@ -122,6 +122,16 @@ class _ChatViewState extends ConsumerState<ChatView> {
           ? _buildEditor(context, ref, contact)
           : Column(
               children: [
+                if (contact.folderPath == null || contact.folderPath!.isEmpty)
+                  _noFolderBanner(context,
+                      rebind: () async {
+                        final ok = await notifier.rebindFolder(contact.id);
+                        if (context.mounted && ok) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('已重新绑定文件夹')),
+                          );
+                        }
+                      }),
                 if (!state.allFilesGranted)
                   _permBanner(context,
                       grant: () => notifier.requestPermission(),
@@ -220,6 +230,37 @@ class _ChatViewState extends ConsumerState<ChatView> {
         ),
         FilledButton(onPressed: grant, child: const Text('授予')),
         TextButton(onPressed: refresh, child: const Text('已授权')),
+      ]),
+    );
+  }
+
+  Widget _noFolderBanner(BuildContext context,
+      {required VoidCallback rebind}) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: cs.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(children: [
+        Icon(Icons.folder_off_outlined, color: cs.onErrorContainer),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '该笔记未绑定保存文件夹',
+            style: TextStyle(color: cs.onErrorContainer, fontSize: 12),
+          ),
+        ),
+        FilledButton.tonal(
+          onPressed: rebind,
+          style: FilledButton.styleFrom(
+            backgroundColor: cs.onErrorContainer,
+            foregroundColor: cs.errorContainer,
+          ),
+          child: const Text('绑定'),
+        ),
       ]),
     );
   }

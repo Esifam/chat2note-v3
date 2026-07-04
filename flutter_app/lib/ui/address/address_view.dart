@@ -196,12 +196,15 @@ class _AddressViewState extends ConsumerState<AddressView> {
                                 if (await _confirmDelete(context, c.name)) {
                                   await notifier.deleteContact(c.id);
                                 }
-                              } else if (v == 'rebind') {
-                                await notifier.rebindFolder(c.id);
+} else if (v == 'rebind') {
+                                final ok = await notifier.rebindFolder(c.id);
                                 if (context.mounted) {
-ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('已重新绑定 文档/${c.name}')),
-                                    );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                        content: Text(ok
+                                            ? '已重新绑定 ${c.fileAddress}'
+                                            : '已取消选择')),
+                                  );
                                 }
                               }
                             },

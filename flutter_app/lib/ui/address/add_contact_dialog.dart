@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,7 +16,9 @@ class AddContactDialog extends ConsumerStatefulWidget {
 class _AddContactDialogState extends ConsumerState<AddContactDialog> {
   final _nameCtrl = TextEditingController();
   String _emoji = '';
+  String? _folderPath;
   bool _makeDefault = false;
+  bool _pickingFolder = false;
   String? _error;
 
   @override
@@ -31,13 +34,28 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
     super.dispose();
   }
 
+  Future<void> _pickFolder() async {
+    if (_pickingFolder) return;
+    setState(() => _pickingFolder = true);
+    try {
+      final result = await FilePicker.platform.getDirectoryPath();
+      if (result != null) {
+        setState(() => _folderPath = result);
+      }
+    } catch (e) {
+      // ignore
+    } finally {
+      if (mounted) setState(() => _pickingFolder = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final notifier = ref.read(appNotifierProvider.notifier);
 
     return AlertDialog(
-      title: const Text('添加联系人'),
+      title: const Text('添加笔记'),
       content: SizedBox(
         width: 320,
         child: Column(
@@ -46,7 +64,7 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
           children: [
             TextField(
               controller: _nameCtrl,
-              decoration: const InputDecoration(labelText: '联系人名称'),
+              decoration: const InputDecoration(labelText: '笔记名称'),
               autofocus: true,
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.done,
@@ -88,31 +106,79 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
               ),
             ),
             const SizedBox(height: 16),
-            // Auto-bound Documents/<name> notice
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cs.tertiaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.folder, color: cs.onTertiaryContainer, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '将自动绑定到设备 Documents/<名称>/ 文件夹',
-                      style: TextStyle(
-                          color: cs.onTertiaryContainer, fontSize: 12),
-                    ),
+            // Folder picker
+            InkWell(
+              onTap: _pickingFolder ? null : _pickFolder,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _folderPath == null
+                      ? cs.tertiaryContainer
+                      : cs.secondaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _folderPath == null
+                        ? cs.outlineVariant
+                        : cs.primary.withValues(alpha: 0.6),
                   ),
-                ],
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(
+                      _folderPath == null
+                          ? Icons.folder_open_outlined
+                          : Icons.folder,
+                      color: _folderPath == null
+                          ? cs.onTertiaryContainer
+                          : cs.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _folderPath == null ? '点击选择保存文件夹' : '保存文件夹已选择',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: _folderPath == null
+                                  ? cs.onTertiaryContainer
+                                  : cs.onSecondaryContainer,
+                              fontSize: 13,
+                            ),
+                          ),
+                          if (_folderPath != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              _folderPath!,
+                              style: TextStyle(
+                                color: cs.onSecondaryContainer,
+                                fontSize: 11,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (_pickingFolder)
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 8),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('设为默认联系人'),
+              title: const Text('设为默认笔记'),
               value: _makeDefault,
               onChanged: (v) => setState(() => _makeDefault = v),
             ),
@@ -130,12 +196,17 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
           onPressed: () async {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) {
-              setState(() => _error = '请输入联系人名称');
+              setState(() => _error = '请输入笔记名称');
+              return;
+            }
+            if (_folderPath == null) {
+              setState(() => _error = '请先选择保存文件夹');
               return;
             }
             final contact = await notifier.addContact(
               name: name,
               emoji: _emoji,
+              folderPath: _folderPath!,
               makeDefault: _makeDefault,
             );
             if (context.mounted) {

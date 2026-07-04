@@ -4,6 +4,7 @@ class Contact {
   final String emoji;
   final String color;
   final String fileAddress;
+  final String? folderPath;
   final bool hasDirHandle;
   final bool isDefault;
   final int createdAt;
@@ -17,6 +18,7 @@ class Contact {
     required this.emoji,
     required this.color,
     required this.fileAddress,
+    this.folderPath,
     required this.hasDirHandle,
     required this.isDefault,
     required this.createdAt,
@@ -31,6 +33,8 @@ class Contact {
     String? emoji,
     String? color,
     String? fileAddress,
+    String? folderPath,
+    bool clearFolderPath = false,
     bool? hasDirHandle,
     bool? isDefault,
     int? createdAt,
@@ -45,6 +49,7 @@ class Contact {
       emoji: emoji ?? this.emoji,
       color: color ?? this.color,
       fileAddress: fileAddress ?? this.fileAddress,
+      folderPath: clearFolderPath ? null : folderPath ?? this.folderPath,
       hasDirHandle: hasDirHandle ?? this.hasDirHandle,
       isDefault: isDefault ?? this.isDefault,
       createdAt: createdAt ?? this.createdAt,
