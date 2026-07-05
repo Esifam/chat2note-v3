@@ -8,10 +8,8 @@ import android.provider.Settings
 import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
-import java.io.InputStream
 
 class MainActivity : FlutterActivity() {
 
@@ -133,15 +131,15 @@ class MainActivity : FlutterActivity() {
     private fun readImage(intent: Intent, uri: Uri): Map<String, Any>? {
         var mime = intent.type
         if (mime.isNullOrEmpty()) mime = "image/png"
-        val is_: InputStream? = contentResolver.openInputStream(uri)
+        val input = contentResolver.openInputStream(uri)
             ?: throw RuntimeException("Unable to open input stream for URI: $uri")
         try {
             val buffer = ByteArrayOutputStream()
             val chunk = ByteArray(8192)
-            var n = is_.read(chunk)
+            var n = input.read(chunk)
             while (n != -1) {
                 buffer.write(chunk, 0, n)
-                n = is_.read(chunk)
+                n = input.read(chunk)
             }
             val bytes = buffer.toByteArray()
             val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -160,7 +158,7 @@ class MainActivity : FlutterActivity() {
                 "mimeType" to mime,
             )
         } finally {
-            is_.close()
+            input.close()
         }
     }
 }
