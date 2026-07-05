@@ -1,0 +1,10 @@
+{
+  "@@locale": "zh",
+  "appTitle": "Chat2note",
+  "@appTitle": {
+    "description": "Application title shown in app bar / launcher."
+  },
+  "tabAll": "全部",
+  "tabSend": "发送",
+  "tabSettings": "设置"
+}

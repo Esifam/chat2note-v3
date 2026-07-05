@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/theme.dart';
+import 'l10n/generated/app_localizations.dart';
 import 'state/providers.dart';
 import 'ui/shell.dart';
 
@@ -24,6 +26,16 @@ class Chat2noteApp extends ConsumerWidget {
       theme: buildLightTheme(hue),
       darkTheme: buildDarkTheme(hue),
       themeMode: resolveThemeMode(state.settings.theme),
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [
+        Locale('zh'),
+        Locale('en'),
+      ],
       home: const AppShell(),
     );
   }
