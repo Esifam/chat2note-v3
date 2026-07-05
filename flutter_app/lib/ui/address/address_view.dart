@@ -108,7 +108,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
                     : ListView.separated(
                     padding: const EdgeInsets.only(bottom: 80),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
+                    separatorBuilder: (_, i) => const Divider(height: 1, indent: 72),
                     itemBuilder: (context, i) {
                       final c = filtered[i];
                       return Dismissible(

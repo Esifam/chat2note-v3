@@ -42,12 +42,12 @@ Future<String> callOpenAIClient({
     throw ApiException('请先在设置中填写 API Key');
   }
 
-  final url = baseUrl.replaceAll(RegExp(r'/+$'), '') + '/chat/completions';
+  final url = '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/chat/completions';
   final trimmed = message.trim();
   final String userText;
   if (image != null) {
-    userText = (trimmed.isEmpty ? '（请根据附带的图片内容整理一篇笔记。）' : trimmed) +
-        '\n\n[已附带图片，文件名为 ${image.filename}。请在笔记中结合图片内容整理，并用 ![](${image.filename}) 嵌入图片。]';
+    userText =
+        '${trimmed.isEmpty ? '（请根据附带的图片内容整理一篇笔记。）' : trimmed}\n\n[已附带图片，文件名为 ${image.filename}。请在笔记中结合图片内容整理，并用 ![](${image.filename}) 嵌入图片。]';
   } else {
     userText = trimmed;
   }

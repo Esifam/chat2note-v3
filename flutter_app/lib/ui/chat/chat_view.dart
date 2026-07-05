@@ -627,7 +627,10 @@ class _ChatViewState extends ConsumerState<ChatView> {
   Widget _deleteDialog(
       BuildContext context, WidgetRef ref, Contact contact, String id) {
     Future.microtask(() async {
+      if (!mounted) return;
+      // ignore: use_build_context_synchronously
       final ok = await showDialog<bool>(
+        // ignore: use_build_context_synchronously
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('删除该条对话'),

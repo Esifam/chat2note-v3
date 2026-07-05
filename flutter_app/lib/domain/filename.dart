@@ -3,20 +3,19 @@ String sanitizeFilename(String name) {
   return cleaned.isEmpty ? 'note' : cleaned;
 }
 
+String _padZero(int n) => n.toString().padLeft(2, '0');
+
+String _stamp(DateTime d) =>
+    '${d.year}${_padZero(d.month)}${_padZero(d.day)}-${_padZero(d.hour)}${_padZero(d.minute)}${_padZero(d.second)}';
+
 String buildMdFilename(String contactName, int createdAt) {
   final d = DateTime.fromMillisecondsSinceEpoch(createdAt);
-  final pad = (int n) => n.toString().padLeft(2, '0');
-  final stamp =
-      '${d.year}${pad(d.month)}${pad(d.day)}-${pad(d.hour)}${pad(d.minute)}${pad(d.second)}';
-  return '${sanitizeFilename(contactName)}-$stamp.md';
+  return '${sanitizeFilename(contactName)}-${_stamp(d)}.md';
 }
 
 String buildImageFilename(String contactName, int createdAt, String ext) {
   final d = DateTime.fromMillisecondsSinceEpoch(createdAt);
-  final pad = (int n) => n.toString().padLeft(2, '0');
-  final stamp =
-      '${d.year}${pad(d.month)}${pad(d.day)}-${pad(d.hour)}${pad(d.minute)}${pad(d.second)}';
-  return '${sanitizeFilename(contactName)}-$stamp-img$ext';
+  return '${sanitizeFilename(contactName)}-${_stamp(d)}-img$ext';
 }
 
 String extFromDataUrl(String dataUrl) {
