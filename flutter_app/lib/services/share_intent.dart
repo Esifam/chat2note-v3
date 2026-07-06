@@ -4,8 +4,9 @@ class ShareIntentPayload {
   final String? text;
   final ShareImage? image;
   final String? error;
+  final String? source;
 
-  ShareIntentPayload({this.text, this.image, this.error});
+  ShareIntentPayload({this.text, this.image, this.error, this.source});
 
   bool get isEmpty => (text == null || text!.isEmpty) && image == null;
 }
@@ -21,7 +22,17 @@ class ShareImage {
 /// Reads the Android launch intent (SEND / PROCESS_TEXT) via MethodChannel
 /// bridged to MainActivity.kt.
 class ShareIntentService {
-  static const MethodChannel _channel = MethodChannel('com.moji.notes/native');
+  static const MethodChannel _channel = MethodChannel('com.esifam.chat2notes/native');
+  static Future<void> Function()? _intentListener;
+
+  static void setIntentListener(Future<void> Function()? listener) {
+    _intentListener = listener;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'intentChanged') {
+        await _intentListener?.call();
+      }
+    });
+  }
 
   /// Reads the launch intent. Returns null if empty / unavailable.
   static Future<ShareIntentPayload?> getLaunchIntent() async {
@@ -39,10 +50,29 @@ class ShareIntentService {
         );
       }
       final error = map['error'] as String?;
-      final payload = ShareIntentPayload(text: text, image: image, error: error);
+      final payload = ShareIntentPayload(
+        text: text,
+        image: image,
+        error: error,
+        source: map['source'] as String?,
+      );
       if (payload.isEmpty && error == null) return null;
       return payload;
     } catch (e) {
+      return null;
+    }
+  }
+
+  static Future<ShareImage?> getClipboardImage() async {
+    try {
+      final map = await _channel.invokeMethod<Map>('getClipboardImage');
+      if (map == null) return null;
+      return ShareImage(
+        dataUrl: map['dataUrl'] as String,
+        filename: map['filename'] as String,
+        mimeType: map['mimeType'] as String?,
+      );
+    } catch (_) {
       return null;
     }
   }

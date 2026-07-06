@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../domain/default_settings.dart';
+import '../domain/filename.dart';
 import '../domain/models.dart';
 
 const String _settingsKey = 'app-settings';
@@ -33,7 +34,8 @@ class DatabaseService {
         created_at INTEGER NOT NULL,
         last_message TEXT,
         last_message_at INTEGER,
-        message_count INTEGER NOT NULL DEFAULT 0
+        message_count INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0
       )
     ''');
     // Migration: add folder_path column for existing DBs.
@@ -43,6 +45,20 @@ class DatabaseService {
         .toSet();
     if (!cols.contains('folder_path')) {
       db.execute('ALTER TABLE contacts ADD COLUMN folder_path TEXT');
+    }
+    if (!cols.contains('sort_order')) {
+      db.execute(
+        'ALTER TABLE contacts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
+      );
+      final rows = db.select(
+        'SELECT id FROM contacts ORDER BY created_at DESC',
+      );
+      for (var i = 0; i < rows.length; i++) {
+        db.execute('UPDATE contacts SET sort_order = ? WHERE id = ?', [
+          i,
+          rows[i]['id'] as String,
+        ]);
+      }
     }
     db.execute('''
       CREATE TABLE IF NOT EXISTS messages (
@@ -56,11 +72,24 @@ class DatabaseService {
         error TEXT,
         created_at INTEGER NOT NULL,
         image_path TEXT,
-        image_preview TEXT
+        image_preview TEXT,
+        audio_path TEXT,
+        audio_duration_ms INTEGER
       )
     ''');
+    final messageCols = db
+        .select("PRAGMA table_info(messages)")
+        .map((r) => r['name'] as String)
+        .toSet();
+    if (!messageCols.contains('audio_path')) {
+      db.execute('ALTER TABLE messages ADD COLUMN audio_path TEXT');
+    }
+    if (!messageCols.contains('audio_duration_ms')) {
+      db.execute('ALTER TABLE messages ADD COLUMN audio_duration_ms INTEGER');
+    }
     db.execute(
-        'CREATE INDEX IF NOT EXISTS idx_messages_contact ON messages(contact_id)');
+      'CREATE INDEX IF NOT EXISTS idx_messages_contact ON messages(contact_id)',
+    );
     db.execute('''
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
@@ -76,17 +105,20 @@ class DatabaseService {
   // ---------------- Contacts ----------------
 
   List<Contact> getAllContacts() {
-    final rows = _db.select('SELECT * FROM contacts ORDER BY created_at DESC');
+    final rows = _db.select(
+      'SELECT * FROM contacts ORDER BY sort_order ASC, created_at DESC',
+    );
     return rows.map(_contactFromRow).toList();
   }
 
   Future<void> putContact(Contact c) async {
-    _db.execute('''
+    _db.execute(
+      '''
       INSERT INTO contacts (
         id, name, emoji, color, file_address, folder_path, has_dir_handle,
         is_default, created_at, last_message, last_message_at,
-        message_count
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        message_count, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name=excluded.name,
         emoji=excluded.emoji,
@@ -98,21 +130,25 @@ class DatabaseService {
         created_at=excluded.created_at,
         last_message=excluded.last_message,
         last_message_at=excluded.last_message_at,
-        message_count=excluded.message_count
-    ''', [
-      c.id,
-      c.name,
-      c.emoji,
-      c.color,
-      c.fileAddress,
-      c.folderPath,
-      c.hasDirHandle ? 1 : 0,
-      c.isDefault ? 1 : 0,
-      c.createdAt,
-      c.lastMessage,
-      c.lastMessageAt,
-      c.messageCount,
-    ]);
+        message_count=excluded.message_count,
+        sort_order=excluded.sort_order
+    ''',
+      [
+        c.id,
+        c.name,
+        c.emoji,
+        c.color,
+        c.fileAddress,
+        c.folderPath,
+        c.hasDirHandle ? 1 : 0,
+        c.isDefault ? 1 : 0,
+        c.createdAt,
+        c.lastMessage,
+        c.lastMessageAt,
+        c.messageCount,
+        c.sortOrder,
+      ],
+    );
   }
 
   Future<void> deleteContact(String id) async {
@@ -124,8 +160,9 @@ class DatabaseService {
 
   List<Message> getMessagesByContact(String contactId) {
     final rows = _db.select(
-        'SELECT * FROM messages WHERE contact_id = ? ORDER BY created_at ASC',
-        [contactId]);
+      'SELECT * FROM messages WHERE contact_id = ? ORDER BY created_at ASC',
+      [contactId],
+    );
     return rows.map(_messageFromRow).toList();
   }
 
@@ -146,11 +183,12 @@ class DatabaseService {
   }
 
   Future<void> putMessage(Message m) async {
-    _db.execute('''
+    _db.execute(
+      '''
       INSERT INTO messages (
         id, contact_id, role, content, file_name, saved, status, error,
-        created_at, image_path, image_preview
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        created_at, image_path, image_preview, audio_path, audio_duration_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         contact_id=excluded.contact_id,
         role=excluded.role,
@@ -161,20 +199,26 @@ class DatabaseService {
         error=excluded.error,
         created_at=excluded.created_at,
         image_path=excluded.image_path,
-        image_preview=excluded.image_preview
-    ''', [
-      m.id,
-      m.contactId,
-      messageRoleToString(m.role),
-      m.content,
-      m.fileName,
-      m.saved ? 1 : 0,
-      messageStatusToString(m.status),
-      m.error,
-      m.createdAt,
-      m.imagePath,
-      m.imagePreview,
-    ]);
+        image_preview=excluded.image_preview,
+        audio_path=excluded.audio_path,
+        audio_duration_ms=excluded.audio_duration_ms
+    ''',
+      [
+        m.id,
+        m.contactId,
+        messageRoleToString(m.role),
+        m.content,
+        m.fileName,
+        m.saved ? 1 : 0,
+        messageStatusToString(m.status),
+        m.error,
+        m.createdAt,
+        m.imagePath,
+        m.imagePreview,
+        m.audioPath,
+        m.audioDurationMs,
+      ],
+    );
   }
 
   Future<void> deleteMessage(String id) async {
@@ -184,17 +228,21 @@ class DatabaseService {
   // ---------------- Settings ----------------
 
   Settings? getSettings() {
-    final rows =
-        _db.select('SELECT value FROM settings WHERE key = ?', [_settingsKey]);
+    final rows = _db.select('SELECT value FROM settings WHERE key = ?', [
+      _settingsKey,
+    ]);
     if (rows.isEmpty) return null;
     return _settingsFromJson(rows.first['value'] as String);
   }
 
   Future<void> saveSettings(Settings s) async {
-    _db.execute('''
+    _db.execute(
+      '''
       INSERT INTO settings (key, value) VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value=excluded.value
-    ''', [_settingsKey, _settingsToJson(s)]);
+    ''',
+      [_settingsKey, _settingsToJson(s)],
+    );
   }
 
   // -------- helpers --------
@@ -210,6 +258,7 @@ class DatabaseService {
       hasDirHandle: (r['has_dir_handle'] as int) == 1,
       isDefault: (r['is_default'] as int) == 1,
       createdAt: r['created_at'] as int,
+      sortOrder: (r['sort_order'] as int?) ?? 0,
       lastMessage: r['last_message'] as String?,
       lastMessageAt: r['last_message_at'] as int?,
       messageCount: r['message_count'] as int,
@@ -229,6 +278,8 @@ class DatabaseService {
       createdAt: r['created_at'] as int,
       imagePath: r['image_path'] as String?,
       imagePreview: r['image_preview'] as String?,
+      audioPath: r['audio_path'] as String?,
+      audioDurationMs: r['audio_duration_ms'] as int?,
     );
   }
 }
@@ -238,11 +289,16 @@ String _settingsToJson(Settings s) {
     'apiKey': s.apiKey,
     'baseUrl': s.baseUrl,
     'model': s.model,
+    'apiFormat': s.apiFormat,
+    'apiExtraParams': s.apiExtraParams,
+    'outputExtension': s.outputExtension,
     'maxTokens': s.maxTokens,
     'systemPrompt': s.systemPrompt,
     'temperature': s.temperature,
     'theme': s.theme,
     'themeHue': s.themeHue,
+    'fontScale': s.fontScale,
+    'locale': s.locale,
   };
   return jsonEncode(map);
 }
@@ -253,10 +309,18 @@ Settings _settingsFromJson(String raw) {
     apiKey: (map['apiKey'] as String?) ?? '',
     baseUrl: (map['baseUrl'] as String?) ?? defaultBaseUrl,
     model: (map['model'] as String?) ?? defaultModel,
+    apiFormat: (map['apiFormat'] as String?) ?? defaultApiFormat,
+    apiExtraParams: (map['apiExtraParams'] as String?) ?? defaultApiExtraParams,
+    outputExtension: normalizeOutputExtension(
+      (map['outputExtension'] as String?) ?? defaultOutputExtension,
+    ),
     maxTokens: (map['maxTokens'] as num?)?.toInt() ?? defaultMaxTokens,
     systemPrompt: (map['systemPrompt'] as String?) ?? defaultSystemPrompt,
     temperature: (map['temperature'] as num?)?.toDouble() ?? defaultTemperature,
     theme: (map['theme'] as String?) ?? defaultTheme,
     themeHue: (map['themeHue'] as num?)?.toInt() ?? defaultThemeHue,
+    fontScale: (map['fontScale'] as num?)?.toDouble() ?? defaultFontScale,
+    locale: (map['locale'] as String?) ?? defaultLocale,
   );
 }
+

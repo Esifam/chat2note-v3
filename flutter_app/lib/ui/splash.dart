@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
+
 class Splash extends StatelessWidget {
   const Splash({super.key});
 
@@ -11,25 +13,12 @@ class Splash extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                color: colorScheme.primary,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: colorScheme.primary.withValues(alpha: 0.3),
-                    blurRadius: 16,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: const Icon(
-                Icons.edit_note_rounded,
-                size: 44,
-                color: Colors.white,
-              ),
+            Image.asset(
+              'assets/branding/chat2notes_icon_1024.png',
+              width: 112,
+              height: 112,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
             ),
             const SizedBox(height: 24),
             SizedBox(
@@ -43,7 +32,7 @@ class Splash extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              'Chat2note · 加载中',
+              context.l10n.loading,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),

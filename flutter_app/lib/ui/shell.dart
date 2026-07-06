@@ -3,18 +3,57 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/app_state.dart';
 import '../state/providers.dart';
+import '../services/share_intent.dart';
+import '../l10n/l10n.dart';
 import 'address/address_view.dart';
 import 'chat/chat_view.dart';
 import 'settings/settings_view.dart';
 import 'splash.dart';
 
-class AppShell extends ConsumerWidget {
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ShareIntentService.setIntentListener(() {
+      return ref.read(appNotifierProvider.notifier).checkShareIntent();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    ShareIntentService.setIntentListener(null);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(appNotifierProvider.notifier).checkShareIntent();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      final appState = ref.read(appNotifierProvider);
+      if (appState.sending) {
+        ref.read(appNotifierProvider.notifier).ensureBackgroundWorkService();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(appNotifierProvider);
     final notifier = ref.read(appNotifierProvider.notifier);
+    final l10n = context.l10n;
 
     if (!state.hydrated) {
       return const Splash();
@@ -29,27 +68,27 @@ class AppShell extends ConsumerWidget {
         selectedIndex: _tabIndex(state.activeTab),
         onDestinationSelected: (i) {
           final tab = _indexToTab(i);
-          if (tab == TabKey.chat && state.activeContactId == null) {
+          if (tab == TabKey.chat) {
             notifier.openDefaultChat();
           } else {
             notifier.setActiveTab(tab);
           }
         },
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            icon: Icon(Icons.folder_outlined),
-            selectedIcon: Icon(Icons.folder),
-            label: '全部',
+            icon: const Icon(Icons.folder_outlined),
+            selectedIcon: const Icon(Icons.folder),
+            label: l10n.tabAll,
           ),
           NavigationDestination(
-            icon: Icon(Icons.send_outlined),
-            selectedIcon: Icon(Icons.send),
-            label: '发送',
+            icon: const Icon(Icons.send_outlined),
+            selectedIcon: const Icon(Icons.send),
+            label: l10n.tabSend,
           ),
           NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: '设置',
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings),
+            label: l10n.tabSettings,
           ),
         ],
       ),

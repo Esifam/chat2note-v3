@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 /// M3 light ThemeData driven by a hue.
 ThemeData buildLightTheme(int hue) {
-  final seed = HSVColor.fromAHSV(1.0, hue.toDouble(), 0.55, 0.55).toColor();
+  final seed = HSVColor.fromAHSV(1.0, hue.toDouble(), 0.25, 0.3).toColor();
   final scheme = ColorScheme.fromSeed(
     seedColor: seed,
     brightness: Brightness.light,
@@ -21,7 +21,7 @@ ThemeData buildLightTheme(int hue) {
 
 /// M3 dark ThemeData driven by a hue.
 ThemeData buildDarkTheme(int hue) {
-  final seed = HSVColor.fromAHSV(1.0, hue.toDouble(), 0.55, 0.55).toColor();
+  final seed = HSVColor.fromAHSV(1.0, hue.toDouble(), 0.25, 0.35).toColor();
   final scheme = ColorScheme.fromSeed(
     seedColor: seed,
     brightness: Brightness.dark,
@@ -30,7 +30,7 @@ ThemeData buildDarkTheme(int hue) {
     colorScheme: scheme,
     appBarTheme: AppBarTheme(
       centerTitle: false,
-      backgroundColor: scheme.surface,
+      backgroundColor: scheme.surfaceDim,
       foregroundColor: scheme.onSurface,
       elevation: 0,
       scrolledUnderElevation: 1,

@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.moji.notes"
+    namespace = "com.esifam.chat2notes"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -14,7 +14,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.moji.notes"
+        applicationId = "com.esifam.chat2notes"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -36,4 +36,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.17.0")
 }

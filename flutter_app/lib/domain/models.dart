@@ -8,6 +8,7 @@ class Contact {
   final bool hasDirHandle;
   final bool isDefault;
   final int createdAt;
+  final int sortOrder;
   final String? lastMessage;
   final int? lastMessageAt;
   final int messageCount;
@@ -22,6 +23,7 @@ class Contact {
     required this.hasDirHandle,
     required this.isDefault,
     required this.createdAt,
+    required this.sortOrder,
     this.lastMessage,
     this.lastMessageAt,
     required this.messageCount,
@@ -38,6 +40,7 @@ class Contact {
     bool? hasDirHandle,
     bool? isDefault,
     int? createdAt,
+    int? sortOrder,
     String? lastMessage,
     int? lastMessageAt,
     int? messageCount,
@@ -53,6 +56,7 @@ class Contact {
       hasDirHandle: hasDirHandle ?? this.hasDirHandle,
       isDefault: isDefault ?? this.isDefault,
       createdAt: createdAt ?? this.createdAt,
+      sortOrder: sortOrder ?? this.sortOrder,
       lastMessage: clearLastMessage ? null : lastMessage ?? this.lastMessage,
       lastMessageAt: clearLastMessage ? null : lastMessageAt ?? this.lastMessageAt,
       messageCount: messageCount ?? this.messageCount,
@@ -106,6 +110,8 @@ class Message {
   final int createdAt;
   final String? imagePath;
   final String? imagePreview;
+  final String? audioPath;
+  final int? audioDurationMs;
 
   Message({
     required this.id,
@@ -119,6 +125,8 @@ class Message {
     required this.createdAt,
     this.imagePath,
     this.imagePreview,
+    this.audioPath,
+    this.audioDurationMs,
   });
 
   Message copyWith({
@@ -133,6 +141,8 @@ class Message {
     int? createdAt,
     String? imagePath,
     String? imagePreview,
+    String? audioPath,
+    int? audioDurationMs,
     bool clearError = false,
   }) {
     return Message(
@@ -147,6 +157,8 @@ class Message {
       createdAt: createdAt ?? this.createdAt,
       imagePath: imagePath ?? this.imagePath,
       imagePreview: imagePreview ?? this.imagePreview,
+      audioPath: audioPath ?? this.audioPath,
+      audioDurationMs: audioDurationMs ?? this.audioDurationMs,
     );
   }
 }
@@ -155,42 +167,62 @@ class Settings {
   final String apiKey;
   final String baseUrl;
   final String model;
+  final String apiFormat;
+  final String apiExtraParams;
+  final String outputExtension;
   final int maxTokens;
   final String systemPrompt;
   final double temperature;
   final String theme;
   final int themeHue;
+  final double fontScale;
+  final String locale;
 
   const Settings({
     required this.apiKey,
     required this.baseUrl,
     required this.model,
+    required this.apiFormat,
+    required this.apiExtraParams,
+    required this.outputExtension,
     required this.maxTokens,
     required this.systemPrompt,
     required this.temperature,
     required this.theme,
     required this.themeHue,
+    required this.fontScale,
+    required this.locale,
   });
 
   Settings copyWith({
     String? apiKey,
     String? baseUrl,
     String? model,
+    String? apiFormat,
+    String? apiExtraParams,
+    String? outputExtension,
     int? maxTokens,
     String? systemPrompt,
     double? temperature,
     String? theme,
     int? themeHue,
+    double? fontScale,
+    String? locale,
   }) {
     return Settings(
       apiKey: apiKey ?? this.apiKey,
       baseUrl: baseUrl ?? this.baseUrl,
       model: model ?? this.model,
+      apiFormat: apiFormat ?? this.apiFormat,
+      apiExtraParams: apiExtraParams ?? this.apiExtraParams,
+      outputExtension: outputExtension ?? this.outputExtension,
       maxTokens: maxTokens ?? this.maxTokens,
       systemPrompt: systemPrompt ?? this.systemPrompt,
       temperature: temperature ?? this.temperature,
       theme: theme ?? this.theme,
       themeHue: themeHue ?? this.themeHue,
+      fontScale: fontScale ?? this.fontScale,
+      locale: locale ?? this.locale,
     );
   }
 }

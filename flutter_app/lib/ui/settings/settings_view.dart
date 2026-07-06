@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/default_settings.dart';
+import '../../l10n/l10n.dart';
 import '../../services/note_writer.dart';
 import '../../services/openai_client.dart';
 import '../../state/app_state.dart';
 import '../../state/providers.dart';
+import '../../main.dart';
 
 class SettingsView extends ConsumerStatefulWidget {
   const SettingsView({super.key});
@@ -22,11 +24,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   late TextEditingController _apiKey;
   late TextEditingController _baseUrl;
   late TextEditingController _model;
+  late TextEditingController _apiExtraParams;
+  late TextEditingController _outputExtension;
   late TextEditingController _maxTokens;
   late TextEditingController _systemPrompt;
+  String _apiFormat = defaultApiFormat;
   late double _temperature;
   String _theme = 'system';
   int _themeHue = 150;
+  double _fontScale = defaultFontScale;
+  String _locale = defaultLocale;
   bool _saving = false;
   bool _testing = false;
   bool _jsonOpen = false;
@@ -39,11 +46,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _apiKey = TextEditingController(text: s.apiKey);
     _baseUrl = TextEditingController(text: s.baseUrl);
     _model = TextEditingController(text: s.model);
+    _apiExtraParams = TextEditingController(text: s.apiExtraParams);
+    _outputExtension = TextEditingController(text: s.outputExtension);
     _maxTokens = TextEditingController(text: s.maxTokens.toString());
     _systemPrompt = TextEditingController(text: s.systemPrompt);
+    _apiFormat = s.apiFormat;
     _temperature = s.temperature;
     _theme = s.theme;
     _themeHue = s.themeHue;
+    _fontScale = s.fontScale;
+    _locale = s.locale;
   }
 
   @override
@@ -51,6 +63,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _apiKey.dispose();
     _baseUrl.dispose();
     _model.dispose();
+    _apiExtraParams.dispose();
+    _outputExtension.dispose();
     _maxTokens.dispose();
     _systemPrompt.dispose();
     _jsonCtrl.dispose();
@@ -68,6 +82,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       'model': _model.text.trim().isEmpty
           ? defaultModel
           : _model.text.trim(),
+        'apiFormat': _apiFormat,
+        'apiExtraParams': _apiExtraParams.text.trim(),
+        'outputExtension': _outputExtension.text.trim().isEmpty
+          ? defaultOutputExtension
+          : _outputExtension.text.trim(),
       'maxTokens': int.tryParse(_maxTokens.text.trim()) ?? defaultMaxTokens,
       'systemPrompt': _systemPrompt.text.trim().isEmpty
           ? defaultSystemPrompt
@@ -75,6 +94,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       'temperature': _temperature,
       'theme': _theme,
       'themeHue': _themeHue,
+      'fontScale': _fontScale,
+      'locale': _locale,
     };
     return const JsonEncoder.withIndent('  ').convert(map);
   }
@@ -102,7 +123,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (root == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('无法获取存储路径，请先授权「所有文件访问」')));
+          SnackBar(content: Text(context.l10n.storagePathUnavailable)),
+        );
       }
       return;
     }
@@ -118,12 +140,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已导出到 Documents/chat2note-config.json')));
+          SnackBar(content: Text(context.l10n.exportedConfig)),
+        );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('导出失败：$e')));
+            .showSnackBar(SnackBar(content: Text(context.l10n.exportFailed('$e'))));
       }
     }
   }
@@ -137,6 +160,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         apiKey: (map['apiKey'] as String?) ?? _apiKey.text.trim(),
         baseUrl: (map['baseUrl'] as String?) ?? defaultBaseUrl,
         model: (map['model'] as String?) ?? defaultModel,
+        apiFormat: (map['apiFormat'] as String?) ?? defaultApiFormat,
+        apiExtraParams:
+            (map['apiExtraParams'] as String?) ?? defaultApiExtraParams,
+        outputExtension:
+          (map['outputExtension'] as String?) ?? defaultOutputExtension,
         maxTokens: (map['maxTokens'] as num?)?.toInt() ?? defaultMaxTokens,
         systemPrompt:
             (map['systemPrompt'] as String?) ?? defaultSystemPrompt,
@@ -144,27 +172,34 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             (map['temperature'] as num?)?.toDouble() ?? defaultTemperature,
         theme: (map['theme'] as String?) ?? 'system',
         themeHue: (map['themeHue'] as num?)?.toInt() ?? defaultThemeHue,
+        fontScale: (map['fontScale'] as num?)?.toDouble() ?? defaultFontScale,
+        locale: (map['locale'] as String?) ?? defaultLocale,
       ));
       // Sync local controllers with new values.
       final s = ref.read(appNotifierProvider).settings;
       _apiKey.text = s.apiKey;
       _baseUrl.text = s.baseUrl;
       _model.text = s.model;
+      _apiExtraParams.text = s.apiExtraParams;
+      _outputExtension.text = s.outputExtension;
       _maxTokens.text = s.maxTokens.toString();
       _systemPrompt.text = s.systemPrompt;
       setState(() {
+        _apiFormat = s.apiFormat;
         _temperature = s.temperature;
         _theme = s.theme;
         _themeHue = s.themeHue;
+        _fontScale = s.fontScale;
+        _locale = s.locale;
       });
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('已应用 JSON 配置')));
+            .showSnackBar(SnackBar(content: Text(context.l10n.jsonApplied)));
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('解析失败：$e')));
+            .showSnackBar(SnackBar(content: Text(context.l10n.parseFailed('$e'))));
       }
     }
   }
@@ -178,6 +213,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ? _baseUrl.text.trim()
           : defaultBaseUrl,
       model: _model.text.trim().isNotEmpty ? _model.text.trim() : defaultModel,
+        apiFormat: _apiFormat,
+        apiExtraParams: _apiExtraParams.text.trim(),
+        outputExtension: _outputExtension.text.trim().isNotEmpty
+          ? _outputExtension.text.trim()
+          : defaultOutputExtension,
       maxTokens: int.tryParse(_maxTokens.text.trim()) ?? defaultMaxTokens,
       systemPrompt: _systemPrompt.text.trim().isNotEmpty
           ? _systemPrompt.text.trim()
@@ -185,9 +225,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       temperature: _temperature,
       theme: _theme,
       themeHue: _themeHue,
+      fontScale: _fontScale,
+      locale: _locale,
     ));
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('设置已保存')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(context.l10n.settingsSaved)));
       setState(() => _saving = false);
     }
   }
@@ -203,17 +246,26 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         baseUrl:
             _baseUrl.text.trim().isNotEmpty ? _baseUrl.text.trim() : defaultBaseUrl,
         model: _model.text.trim().isNotEmpty ? _model.text.trim() : defaultModel,
+        apiFormat: _apiFormat,
+        apiExtraParams: _apiExtraParams.text.trim(),
         temperature: 0.1,
         maxTokens: 32,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('连接成功 · ${res.substring(0, res.length > 40 ? 40 : res.length)}...')));
+          SnackBar(
+            content: Text(
+              context.l10n.connectionSuccess(
+                res.substring(0, res.length > 40 ? 40 : res.length),
+              ),
+            ),
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('连接失败：$e')));
+            .showSnackBar(SnackBar(content: Text(context.l10n.connectionFailed('$e'))));
       }
     } finally {
       if (mounted) setState(() => _testing = false);
@@ -223,16 +275,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
+      appBar: AppBar(title: Text(l10n.settings)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
         children: [
-          // ----- API 配置 -----
+          // ----- API -----
           _sectionCard(
             context,
-            'AI 模型配置',
-            cs.surfaceContainerHigh,
+            l10n.apiConfig,
+            cs.surfaceContainer,
             children: [
               _textField(
                 context,
@@ -250,9 +303,45 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
               _textField(
                 context,
-                label: '模型名',
+                label: l10n.modelName,
                 controller: _model,
                 hint: defaultModel,
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'openai', label: Text('OpenAI')),
+                    ButtonSegment(value: 'anthropic', label: Text('Anthropic')),
+                  ],
+                  selected: {_apiFormat},
+                  onSelectionChanged: (s) => setState(() => _apiFormat = s.first),
+                ),
+              ),
+              _textField(
+                context,
+                label: l10n.outputExtension,
+                controller: _outputExtension,
+                hint: defaultOutputExtension,
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: TextField(
+                  controller: _apiExtraParams,
+                  minLines: 3,
+                  maxLines: 8,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: l10n.apiExtraParams,
+                    filled: true,
+                    fillColor: cs.surfaceContainerHighest,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    hintText: 'stream=True,\nthinking.type: "disabled"',
+                  ),
+                ),
               ),
               _textField(
                 context,
@@ -306,7 +395,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             height: 14,
                             child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.save),
-                    label: const Text('保存设置'),
+                    label: Text(l10n.saveSettings),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -319,7 +408,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             height: 14,
                             child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.network_ping_outlined),
-                    label: const Text('测试连接'),
+                    label: Text(l10n.testConnection),
                   ),
                 ),
               ]),
@@ -328,15 +417,47 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
           const SizedBox(height: 20),
 
-          // ----- 主题 -----
-          _sectionCard(context, '主题', cs.surfaceContainerHigh, children: [
+          // ----- Language -----
+          _sectionCard(context, l10n.language, cs.surfaceContainer, children: [
+            DropdownButtonFormField<String>(
+              initialValue: _locale,
+              decoration: InputDecoration(
+                // labelText: l10n.language,
+                filled: true,
+                fillColor: cs.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              items: [
+                DropdownMenuItem(value: 'system', child: Text(l10n.languageSystem)),
+                DropdownMenuItem(value: 'zh', child: Text(l10n.languageChinese)),
+                DropdownMenuItem(value: 'en', child: Text(l10n.languageEnglish)),
+                DropdownMenuItem(value: 'fr', child: Text(l10n.languageFrench)),
+                DropdownMenuItem(value: 'ru', child: Text(l10n.languageRussian)),
+                DropdownMenuItem(value: 'es', child: Text(l10n.languageSpanish)),
+                DropdownMenuItem(value: 'ja', child: Text(l10n.languageJapanese)),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _locale = v);
+                _persistSettingsNow();
+              },
+            ),
+          ]),
+
+          const SizedBox(height: 20),
+
+          // ----- Theme -----
+          _sectionCard(context, l10n.theme, cs.surfaceContainer, children: [
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'system', label: Text('跟随系统')),
-                  ButtonSegment(value: 'light', label: Text('浅色')),
-                  ButtonSegment(value: 'dark', label: Text('深色')),
+                segments: [
+                  ButtonSegment(value: 'system', label: Text(l10n.themeSystem)),
+                  ButtonSegment(value: 'light', label: Text(l10n.themeLight)),
+                  ButtonSegment(value: 'dark', label: Text(l10n.themeDark)),
                 ],
                 selected: {_theme},
                 onSelectionChanged: (s) => _applyTheme(s.first),
@@ -344,7 +465,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ),
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text('主题主色', style: Theme.of(context).textTheme.bodyMedium),
+              child: Text(l10n.primaryThemeColor,
+                  style: Theme.of(context).textTheme.bodyMedium),
             ),
             SizedBox(
               height: 44,
@@ -359,7 +481,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       height: 40,
                       margin: const EdgeInsets.only(right: 8),
                       decoration: BoxDecoration(
-                        color: HSVColor.fromAHSV(1.0, h.toDouble(), 0.55, 0.55).toColor(),
+                        color: HSVColor.fromAHSV(1.0, h.toDouble(), 0.35, 0.45).toColor(),
                         shape: BoxShape.circle,
                         border: selected
                             ? Border.all(color: cs.onSurface, width: 3)
@@ -370,12 +492,36 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 }).toList(),
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 4),
+              child: Row(children: [
+                Text(l10n.fontScale,
+                    style: Theme.of(context).textTheme.bodyMedium),
+                Expanded(
+                  child: Slider(
+                    min: 0.85,
+                    max: 1.35,
+                    divisions: 10,
+                    value: _fontScale.clamp(0.85, 1.35),
+                    label: '${(_fontScale * 100).round()}%',
+                    onChanged: (v) {
+                      setState(() => _fontScale = v);
+                      _persistSettingsNow();
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 48,
+                  child: Text('${(_fontScale * 100).round()}%'),
+                ),
+              ]),
+            ),
           ]),
 
           const SizedBox(height: 20),
 
-          // ----- 配置文件(JSON) -----
-          _sectionCard(context, '配置文件(JSON)', cs.surfaceContainerHigh,
+          // ----- Config JSON -----
+          _sectionCard(context, l10n.configJson, cs.surfaceContainer,
               children: [
                 InkWell(
                   onTap: () {
@@ -390,7 +536,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          _jsonOpen ? '收起编辑' : '展开编辑 API 配置 JSON',
+                          _jsonOpen ? l10n.collapseEdit : l10n.expandConfigJson,
                           style: TextStyle(
                               color: cs.onSurface, fontSize: 13),
                         ),
@@ -413,7 +559,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         borderRadius: BorderRadius.circular(8),
                         borderSide: BorderSide.none,
                       ),
-                      hintText: '点击「读取当前」加载...',
+                      hintText: l10n.jsonLoadHint,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -424,22 +570,22 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       OutlinedButton.icon(
                         onPressed: _loadJsonFromCurrent,
                         icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text('读取当前'),
+                        label: Text(l10n.loadCurrent),
                       ),
                       OutlinedButton.icon(
                         onPressed: _loadJsonFromFile,
                         icon: const Icon(Icons.file_open_outlined, size: 18),
-                        label: const Text('导入文件'),
+                        label: Text(l10n.importFile),
                       ),
                       OutlinedButton.icon(
                         onPressed: _exportJsonToFile,
                         icon: const Icon(Icons.download_outlined, size: 18),
-                        label: const Text('导出文件'),
+                        label: Text(l10n.exportFile),
                       ),
                       FilledButton.icon(
                         onPressed: _applyJson,
                         icon: const Icon(Icons.check, size: 18),
-                        label: const Text('应用'),
+                        label: Text(l10n.apply),
                       ),
                     ],
                   ),
@@ -448,33 +594,33 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
           const SizedBox(height: 20),
 
-          // ----- 关于 -----
-          _sectionCard(context, '关于', cs.surfaceContainerHigh, children: [
+          // ----- About -----
+          _sectionCard(context, l10n.about, cs.surfaceContainer, children: [
             ListTile(
               leading: const Icon(Icons.info_outline),
-              title: const Text('Chat2note · Flutter 版'),
-              subtitle: const Text('v1.0.0 · MVP'),
+              title: Text(l10n.flutterVersion),
+              subtitle: const Text(version),
             ),
             ListTile(
-              leading: const Icon(Icons.folder_open_outlined),
-              title: const Text('笔记保存位置'),
-              subtitle: const Text('由用户在每个笔记中自选的文件夹'),
+              leading: const Icon(Icons.download_outlined),
+              title: Text(l10n.downloadSite),
+              subtitle: Text(l10n.downloadSiteBody),
             ),
             ListTile(
               leading: const Icon(Icons.security_outlined),
-              title: const Text('权限说明'),
-              subtitle: const Text('需要「所有文件访问」以写入用户所选文件夹'),
+              title: Text(l10n.permissionInfo),
+              subtitle: Text(l10n.permissionInfoBody),
               trailing: FilledButton.tonal(
                 onPressed: () => ref
                     .read(appNotifierProvider.notifier)
                     .requestPermission(),
-                child: const Text('去授权'),
+                child: Text(l10n.goAuthorize),
               ),
             ),
             const SizedBox(height: 8),
             Center(
               child: Text(
-                '基于 Flutter 3.44 + Material 3 重构',
+                l10n.saySomething,
                 style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
               ),
             ),
@@ -501,6 +647,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ? _baseUrl.text.trim()
               : defaultBaseUrl,
           model: _model.text.trim().isNotEmpty ? _model.text.trim() : defaultModel,
+            apiFormat: _apiFormat,
+            apiExtraParams: _apiExtraParams.text.trim(),
+            outputExtension: _outputExtension.text.trim().isNotEmpty
+              ? _outputExtension.text.trim()
+              : defaultOutputExtension,
           maxTokens: int.tryParse(_maxTokens.text.trim()) ?? defaultMaxTokens,
           systemPrompt: _systemPrompt.text.trim().isNotEmpty
               ? _systemPrompt.text.trim()
@@ -508,6 +659,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           temperature: _temperature,
           theme: _theme,
           themeHue: _themeHue,
+          fontScale: _fontScale,
+          locale: _locale,
         ));
   }
 

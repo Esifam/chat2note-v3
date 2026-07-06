@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:uuid/uuid.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,16 +14,26 @@ import '../services/openai_client.dart';
 import '../services/share_intent.dart';
 
 export '../domain/default_settings.dart'
-    show
-        defaultSettings,
-        defaultSystemPrompt,
-        avatarEmojis,
-        avatarHues;
+    show defaultSettings, defaultSystemPrompt, avatarEmojis, avatarHues;
 export '../domain/models.dart' show Contact, Message, Settings;
 export '../domain/search_hit.dart' show MessageSearchHit;
 export '../services/openai_client.dart' show ImageInput, ApiException;
 
 enum TabKey { address, chat, settings }
+
+class AudioInput {
+  final String path;
+  final String filename;
+  final int durationMs;
+
+  const AudioInput({
+    required this.path,
+    required this.filename,
+    required this.durationMs,
+  });
+
+  String get relativePath => '../Attach/$filename';
+}
 
 class PendingShare {
   final String? text;
@@ -51,11 +63,16 @@ class AppState {
       apiKey: '',
       baseUrl: 'https://api.openai.com/v1',
       model: 'gpt-4o-mini',
+      apiFormat: 'openai',
+      apiExtraParams: '',
+      outputExtension: '.md',
       maxTokens: 2048,
       systemPrompt: '',
       temperature: 0.6,
       theme: 'system',
       themeHue: 150,
+      fontScale: 1.0,
+      locale: 'system',
     ),
     this.sending = false,
     this.pendingShare,
@@ -85,8 +102,9 @@ class AppState {
       messagesByContact: messagesByContact ?? this.messagesByContact,
       settings: settings ?? this.settings,
       sending: sending ?? this.sending,
-      pendingShare:
-          clearPendingShare ? null : pendingShare ?? this.pendingShare,
+      pendingShare: clearPendingShare
+          ? null
+          : pendingShare ?? this.pendingShare,
       allFilesGranted: allFilesGranted ?? this.allFilesGranted,
       searchHits: clearSearchHits ? const [] : searchHits ?? this.searchHits,
     );
@@ -98,6 +116,7 @@ class AppNotifier extends StateNotifier<AppState> {
 
   DatabaseService? _db;
   String? _extStorageRoot;
+  bool _shareCheckPending = false;
 
   /// Injects the opened database. Called once after open completes.
   void attachDatabase(DatabaseService db) {
@@ -133,6 +152,7 @@ class AppNotifier extends StateNotifier<AppState> {
 
       final granted = await PermissionService.isAllFilesAccessGranted();
       _extStorageRoot = await PermissionService.getExternalStoragePath();
+      await PermissionService.startKeepAliveService();
 
       String? activeId;
       if (contacts.isNotEmpty) {
@@ -152,6 +172,7 @@ class AppNotifier extends StateNotifier<AppState> {
       );
 
       // On Android, check for an incoming share/process-text intent.
+      _shareCheckPending = false;
       await _checkShareIntent();
     } catch (e) {
       // ignore: avoid_print
@@ -161,34 +182,60 @@ class AppNotifier extends StateNotifier<AppState> {
   }
 
   Future<void> _checkShareIntent() async {
+    if (!state.hydrated) {
+      _shareCheckPending = true;
+      return;
+    }
+    if (_shareCheckPending) {
+      _shareCheckPending = false;
+    }
     final payload = await ShareIntentService.getLaunchIntent();
     if (payload == null) return;
     if (payload.isEmpty) return;
 
-    // Open default contact's chat (if any), so the user can review the
-    // pending share before sending.
     final def = _defaultContact();
-    if (def != null) {
-      state = state.copyWith(
-        activeContactId: def.id,
-        activeTab: TabKey.chat,
-      );
-      await loadMessages(def.id);
-    } else {
-      state = state.copyWith(activeTab: TabKey.chat);
+    if (def == null) {
+      if (payload.source != 'notification') {
+        state = state.copyWith(activeTab: TabKey.chat);
+      }
+      await ShareIntentService.clearLaunchIntent();
+      return;
     }
 
-    state = state.copyWith(
-      pendingShare: PendingShare(
-        text: payload.text,
-        imageDataUrl: payload.image?.dataUrl,
-      ),
-    );
+    if (payload.source == 'notification') {
+      await ShareIntentService.clearLaunchIntent();
+      unawaited(PermissionService.startKeepAliveService(working: true));
+      final text = payload.text?.trim() ?? '';
+      if (text.isNotEmpty) {
+        state = state.copyWith(activeContactId: def.id);
+        unawaited(
+          sendMessageToContact(def.id, text).catchError((_) {
+            return PermissionService.startKeepAliveService();
+          }),
+        );
+      }
+      return;
+    }
 
-    // Mark the launch intent as consumed so reopening the app from
-    // launcher won't re-trigger the same share.
+    final image = payload.image;
+    final text = payload.text?.trim() ?? '';
     await ShareIntentService.clearLaunchIntent();
+    if (text.isEmpty && image == null) return;
+
+    state = state.copyWith(activeContactId: def.id, activeTab: TabKey.chat);
+    unawaited(PermissionService.startKeepAliveService(working: true));
+    unawaited(
+      sendMessageToContact(
+        def.id,
+        text,
+        image == null ? null : ImageInput(image.dataUrl, image.filename),
+      ).catchError((_) {
+        return PermissionService.startKeepAliveService();
+      }),
+    );
   }
+
+  Future<void> checkShareIntent() => _checkShareIntent();
 
   // ---------- navigation ----------
 
@@ -204,10 +251,7 @@ class AppNotifier extends StateNotifier<AppState> {
   void openDefaultChat() {
     final def = _defaultContact();
     if (def != null) {
-      state = state.copyWith(
-        activeContactId: def.id,
-        activeTab: TabKey.chat,
-      );
+      state = state.copyWith(activeContactId: def.id, activeTab: TabKey.chat);
       loadMessages(def.id);
     } else {
       state = state.copyWith(activeTab: TabKey.chat);
@@ -222,12 +266,15 @@ class AppNotifier extends StateNotifier<AppState> {
     );
   }
 
+  Contact? defaultContactForSend() => _defaultContact();
+
   // ---------- contacts ----------
 
   Future<Contact> addContact({
     required String name,
     required String folderPath,
     String? emoji,
+    String? color,
     bool makeDefault = false,
   }) async {
     final id = const Uuid().v4();
@@ -239,12 +286,13 @@ class AppNotifier extends StateNotifier<AppState> {
       id: id,
       name: name.trim(),
       emoji: emoji ?? _randomEmoji(),
-      color: _randomHue().toString(),
+      color: color ?? _randomHue().toString(),
       fileAddress: display,
       folderPath: folderPath,
       hasDirHandle: true,
       isDefault: isDefault,
       createdAt: DateTime.now().millisecondsSinceEpoch,
+      sortOrder: state.contacts.length,
       messageCount: 0,
     );
 
@@ -264,6 +312,66 @@ class AppNotifier extends StateNotifier<AppState> {
     }
     state = state.copyWith(contacts: nextContacts);
     return contact;
+  }
+
+  Future<void> updateContact({
+    required String id,
+    required String name,
+    required String emoji,
+    required String color,
+    required String folderPath,
+    required bool makeDefault,
+  }) async {
+    final next = <Contact>[];
+    Contact? updated;
+    for (final c in state.contacts) {
+      if (c.id == id) {
+        updated = c.copyWith(
+          name: name.trim(),
+          emoji: emoji,
+          color: color,
+          folderPath: folderPath,
+          fileAddress: _displayPath(folderPath),
+          hasDirHandle: true,
+          isDefault: makeDefault,
+        );
+        next.add(updated);
+      } else {
+        final nextDefault = makeDefault ? false : c.isDefault;
+        next.add(c.copyWith(isDefault: nextDefault));
+      }
+    }
+    if (updated == null) return;
+
+    var normalized = next;
+    if (!normalized.any((c) => c.isDefault) && normalized.isNotEmpty) {
+      normalized = normalized
+          .asMap()
+          .entries
+          .map((e) => e.key == 0 ? e.value.copyWith(isDefault: true) : e.value)
+          .toList();
+    }
+    for (final c in normalized) {
+      await db.putContact(c);
+    }
+    state = state.copyWith(contacts: normalized);
+  }
+
+  Future<void> reorderContacts(int oldIndex, int newIndex) async {
+    final list = [...state.contacts];
+    if (oldIndex < 0 || oldIndex >= list.length) return;
+    if (newIndex < 0 || newIndex >= list.length) return;
+    final moved = list.removeAt(oldIndex);
+    list.insert(newIndex, moved);
+    final normalized = list
+        .asMap()
+        .entries
+        .map((e) => e.value.copyWith(sortOrder: e.key))
+        .toList();
+    for (final c in normalized) {
+      await db.putContact(c);
+    }
+    state = state.copyWith(contacts: normalized);
   }
 
   Future<void> deleteContact(String id) async {
@@ -290,10 +398,9 @@ class AppNotifier extends StateNotifier<AppState> {
       if (next.isEmpty) {
         activeId = null;
       } else {
-        activeId = next.firstWhere(
-          (c) => c.isDefault,
-          orElse: () => next.first,
-        ).id;
+        activeId = next
+            .firstWhere((c) => c.isDefault, orElse: () => next.first)
+            .id;
       }
     }
     state = state.copyWith(
@@ -304,8 +411,9 @@ class AppNotifier extends StateNotifier<AppState> {
   }
 
   Future<void> setDefaultContact(String id) async {
-    final next =
-        state.contacts.map((c) => c.copyWith(isDefault: c.id == id)).toList();
+    final next = state.contacts
+        .map((c) => c.copyWith(isDefault: c.id == id))
+        .toList();
     for (final c in next) {
       await db.putContact(c);
     }
@@ -313,7 +421,7 @@ class AppNotifier extends StateNotifier<AppState> {
   }
 
   /// Re-bind folder: opens a system directory picker, persists absolute folderPath.
-/// Returns true on success, false if user cancelled.
+  /// Returns true on success, false if user cancelled.
   Future<bool> rebindFolder(String id) async {
     final folderPath = await _pickFolder();
     if (folderPath == null) return false;
@@ -354,40 +462,77 @@ class AppNotifier extends StateNotifier<AppState> {
   // ---------- messages ----------
 
   Future<void> loadMessages(String contactId) async {
-    final msgs = db.getMessagesByContact(contactId);
+    final rawMsgs = db.getMessagesByContact(contactId);
+    final msgs = <Message>[];
+    for (final msg in rawMsgs) {
+      if (msg.status == MessageStatus.sending) {
+        final interrupted = msg.copyWith(
+          status: MessageStatus.error,
+          error: _stateText(state.settings.locale, 'taskInterrupted'),
+        );
+        await db.putMessage(interrupted);
+        msgs.add(interrupted);
+      } else {
+        msgs.add(msg);
+      }
+    }
     final map = Map<String, List<Message>>.from(state.messagesByContact);
     map[contactId] = msgs;
     state = state.copyWith(messagesByContact: map);
   }
 
-  Future<void> sendMessage(String text, [ImageInput? image]) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty && image == null) return;
+  Future<void> sendMessage(
+    String text, [
+    ImageInput? image,
+    AudioInput? audio,
+  ]) async {
     final contactId = state.activeContactId;
     if (contactId == null) return;
-    final contact = state.contacts.firstWhere((c) => c.id == contactId,
-        orElse: () => throw StateError('contact missing'));
+    await sendMessageToContact(contactId, text, image, audio);
+  }
+
+  Future<void> sendMessageToContact(
+    String contactId,
+    String text, [
+    ImageInput? image,
+    AudioInput? audio,
+  ]) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty && image == null && audio == null) return;
+    final contact = state.contacts.firstWhere(
+      (c) => c.id == contactId,
+      orElse: () => throw StateError('contact missing'),
+    );
     if (state.sending) return;
     if (contact.folderPath == null || contact.folderPath!.isEmpty) {
-      throw StateError('当前笔记未绑定保存文件夹，请先点击「重新绑定」选择文件夹');
+      throw StateError(_stateText(state.settings.locale, 'folderMissing'));
     }
+    unawaited(PermissionService.startKeepAliveService(working: true));
 
-    // Save image (if any) to the contact's bound folderPath.
+    // Save attachments to ../Attach relative to the bound note folder.
+    final attachFolderPath = NoteWriter.attachmentFolderFor(
+      contact.folderPath!,
+    );
     String? imagePath;
     String? imagePreview;
+    ImageInput? completionImage = image;
     if (image != null && contact.folderPath != null) {
-      try {
-        final path = await NoteWriter.saveImageFromDataUrl(
-          folderPath: contact.folderPath!,
+      imagePath = '../Attach/${image.filename}';
+      imagePreview = image.dataUrl;
+      completionImage = ImageInput(image.dataUrl, imagePath);
+      unawaited(
+        NoteWriter.saveImageFromDataUrl(
+          folderPath: attachFolderPath,
           dataUrl: image.dataUrl,
-        );
-        imagePath = path.split('/').last;
-        imagePreview = image.dataUrl;
-      } catch (e) {
-        // ignore: avoid_print
-        print('save image failed: $e');
-      }
+          filename: image.filename,
+        ).catchError((e) {
+          // ignore: avoid_print
+          print('save image failed: $e');
+          return '';
+        }),
+      );
     }
+    final audioPath = audio?.relativePath;
 
     final now = DateTime.now().millisecondsSinceEpoch;
     final userMsg = Message(
@@ -400,6 +545,8 @@ class AppNotifier extends StateNotifier<AppState> {
       createdAt: now,
       imagePath: imagePath,
       imagePreview: imagePreview,
+      audioPath: audioPath,
+      audioDurationMs: audio?.durationMs,
     );
     final aiMsg = Message(
       id: const Uuid().v4(),
@@ -411,38 +558,36 @@ class AppNotifier extends StateNotifier<AppState> {
       createdAt: now + 1,
     );
 
-    final prev = state.messagesByContact[contactId] ?? const <Message>[];
+    final prev =
+        state.messagesByContact[contactId] ??
+        db.getMessagesByContact(contactId);
     final newMsgs = [...prev, userMsg, aiMsg];
     final map = Map<String, List<Message>>.from(state.messagesByContact);
     map[contactId] = newMsgs;
     state = state.copyWith(messagesByContact: map, sending: true);
-    await db.putMessage(userMsg);
-    await db.putMessage(aiMsg);
+    unawaited(db.putMessage(userMsg));
+    unawaited(db.putMessage(aiMsg));
+    unawaited(PermissionService.startKeepAliveService(working: true));
 
-    final historySrc = prev
-        .where((m) =>
-            m.role == MessageRole.user ||
-            (m.role == MessageRole.assistant && m.content.isNotEmpty))
-        .toList();
-    final historyTail =
-        historySrc.sublist(historySrc.length >= 10 ? historySrc.length - 10 : 0);
-    final history = historyTail.map((m) => HistoryMsg(m.role, m.content)).toList();
-
-    await _runCompletion(
+    final completion = _runCompletion(
       contact: contact,
       userMsg: userMsg,
       aiMsg: aiMsg,
-      history: history,
-      currentText: trimmed,
-      image: image,
+      history: const [],
+      currentText: _textForCompletion(trimmed, audio),
+      image: completionImage,
     );
+    unawaited(completion);
+    return completion;
   }
 
   Future<void> retryMessage(String messageId) async {
     final contactId = state.activeContactId;
     if (contactId == null) return;
-    final contact = state.contacts.firstWhere((c) => c.id == contactId,
-        orElse: () => throw StateError('contact missing'));
+    final contact = state.contacts.firstWhere(
+      (c) => c.id == contactId,
+      orElse: () => throw StateError('contact missing'),
+    );
     final msgs = state.messagesByContact[contactId] ?? const <Message>[];
     final idx = msgs.indexWhere((m) => m.id == messageId);
     if (idx == -1) return;
@@ -454,18 +599,10 @@ class AppNotifier extends StateNotifier<AppState> {
         break;
       }
     }
-    if (userMsg == null) return;
+    final retryUserMsg = userMsg;
+    if (retryUserMsg == null) return;
     if (state.sending) return;
-
-    final historySrc = msgs
-        .sublist(0, idx)
-        .where((m) =>
-            m.role == MessageRole.user ||
-            (m.role == MessageRole.assistant && m.content.isNotEmpty))
-        .toList();
-    final historyTail =
-        historySrc.sublist(historySrc.length >= 10 ? historySrc.length - 10 : 0);
-    final history = historyTail.map((m) => HistoryMsg(m.role, m.content)).toList();
+    unawaited(PermissionService.startKeepAliveService(working: true));
 
     final updated = aiMsg.copyWith(
       status: MessageStatus.sending,
@@ -475,21 +612,32 @@ class AppNotifier extends StateNotifier<AppState> {
     final map = Map<String, List<Message>>.from(state.messagesByContact);
     map[contactId] = msgs.map((m) => m.id == aiMsg.id ? updated : m).toList();
     state = state.copyWith(messagesByContact: map, sending: true);
-    await db.putMessage(updated);
+    unawaited(db.putMessage(updated));
+    unawaited(PermissionService.startKeepAliveService(working: true));
 
-    final ImageInput? retryImage = (userMsg.imagePreview != null &&
-            userMsg.imagePath != null)
-        ? ImageInput(userMsg.imagePreview!, userMsg.imagePath!)
+    final ImageInput? retryImage =
+        retryUserMsg.imagePreview != null && retryUserMsg.imagePath != null
+        ? ImageInput(retryUserMsg.imagePreview!, retryUserMsg.imagePath!)
         : null;
 
-    await _runCompletion(
-      contact: contact,
-      userMsg: userMsg,
-      aiMsg: updated,
-      history: history,
-      currentText: userMsg.content,
-      image: retryImage,
+    unawaited(
+      _runCompletion(
+        contact: contact,
+        userMsg: retryUserMsg,
+        aiMsg: updated,
+        history: const [],
+        currentText: retryUserMsg.content,
+        image: retryImage,
+      ),
     );
+  }
+
+  String _textForCompletion(String text, AudioInput? audio) {
+    if (audio == null) return text;
+    final duration = (audio.durationMs / 1000).clamp(0, 30).toStringAsFixed(1);
+    final line =
+        '[已附带录音，文件名为 ${audio.relativePath}，时长约 ${duration}s。请在笔记中保留该录音附件嵌入：![[${audio.relativePath}]]。]';
+    return text.trim().isEmpty ? line : '${text.trim()}\n\n$line';
   }
 
   Future<void> deleteMessagePair(String messageId) async {
@@ -530,7 +678,10 @@ class AppNotifier extends StateNotifier<AppState> {
     int? lastMessageAt;
     if (last != null) {
       if (last.role == MessageRole.assistant) {
-        lastMessage = '已生成笔记· ${last.fileName ?? ''}';
+        lastMessage = _generatedNoteMessage(
+          state.settings.locale,
+          last.fileName ?? '',
+        );
       } else {
         lastMessage = last.content.length > 40
             ? last.content.substring(0, 40)
@@ -559,10 +710,7 @@ class AppNotifier extends StateNotifier<AppState> {
     }
     final nextContacts = state.contacts.map((c) {
       if (c.id != contactId) return c;
-      return c.copyWith(
-        clearLastMessage: true,
-        messageCount: 0,
-      );
+      return c.copyWith(clearLastMessage: true, messageCount: 0);
     }).toList();
     final c = nextContacts.firstWhere((c) => c.id == contactId);
     await db.putContact(c);
@@ -574,16 +722,25 @@ class AppNotifier extends StateNotifier<AppState> {
   Future<void> reSaveMd(String messageId) async {
     final contactId = state.activeContactId;
     if (contactId == null) return;
-    final contact = state.contacts.firstWhere((c) => c.id == contactId,
-        orElse: () => throw StateError('contact missing'));
+    final contact = state.contacts.firstWhere(
+      (c) => c.id == contactId,
+      orElse: () => throw StateError('contact missing'),
+    );
     final msgs = state.messagesByContact[contactId] ?? const <Message>[];
-    final msg = msgs.firstWhere((m) => m.id == messageId,
-        orElse: () => throw StateError('msg missing'));
+    final msg = msgs.firstWhere(
+      (m) => m.id == messageId,
+      orElse: () => throw StateError('msg missing'),
+    );
     if (msg.role != MessageRole.assistant || msg.content.isEmpty) return;
 
-    final filename =
-        msg.fileName ?? buildMdFilename(contact.name, msg.createdAt);
-    await _trySaveMd(contact, filename, msg.content, msg);
+    final filename = msg.fileName ?? buildMdFilenameFromTitle(msg.content);
+    await _trySaveMd(
+      contact,
+      filename,
+      msg.content,
+      msg,
+      originalUserText: _previousUserText(msgs, msg.id),
+    );
   }
 
   // ---------- search ----------
@@ -608,11 +765,13 @@ class AppNotifier extends StateNotifier<AppState> {
         }
       }
       if (contact == null) continue;
-      hits.add(MessageSearchHit(
-        message: m,
-        contact: contact,
-        snippet: _makeSnippet(m.content, q),
-      ));
+      hits.add(
+        MessageSearchHit(
+          message: m,
+          contact: contact,
+          snippet: _makeSnippet(m.content, q),
+        ),
+      );
     }
     state = state.copyWith(searchHits: hits);
   }
@@ -627,7 +786,10 @@ class AppNotifier extends StateNotifier<AppState> {
     }
     final start = (idx - 30).clamp(0, content.length);
     final end = (idx + q.length + 40).clamp(0, content.length);
-    var snippet = content.substring(start, end).replaceAll(RegExp(r'\s+'), ' ').trim();
+    var snippet = content
+        .substring(start, end)
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     if (start > 0) snippet = '…$snippet';
     if (end < content.length) snippet = '$snippet…';
     return snippet;
@@ -646,11 +808,16 @@ class AppNotifier extends StateNotifier<AppState> {
       apiKey: partial.apiKey,
       baseUrl: partial.baseUrl,
       model: partial.model,
+      apiFormat: partial.apiFormat,
+      apiExtraParams: partial.apiExtraParams,
+      outputExtension: normalizeOutputExtension(partial.outputExtension),
       maxTokens: partial.maxTokens,
       systemPrompt: partial.systemPrompt,
       temperature: partial.temperature,
       theme: partial.theme,
       themeHue: partial.themeHue,
+      fontScale: partial.fontScale,
+      locale: partial.locale,
     );
     await db.saveSettings(next);
     state = state.copyWith(settings: next);
@@ -668,6 +835,10 @@ class AppNotifier extends StateNotifier<AppState> {
     await PermissionService.openAllFilesAccessSettings();
   }
 
+  Future<void> ensureBackgroundWorkService() async {
+    await PermissionService.startKeepAliveService(working: state.sending);
+  }
+
   // ---------- completion + save ----------
 
   Future<void> _runCompletion({
@@ -682,7 +853,7 @@ class AppNotifier extends StateNotifier<AppState> {
     final cid = contact.id;
     try {
       if (settings.apiKey.isEmpty) {
-        throw ApiException('请先在「设置」中填写 API Key / Base URL / 模型。');
+        throw ApiException(_stateText(settings.locale, 'apiMissingFull'));
       }
       final content = await callOpenAIClient(
         systemPrompt: settings.systemPrompt,
@@ -691,14 +862,22 @@ class AppNotifier extends StateNotifier<AppState> {
         apiKey: settings.apiKey,
         baseUrl: settings.baseUrl,
         model: settings.model,
+        apiFormat: settings.apiFormat,
+        apiExtraParams: settings.apiExtraParams,
         temperature: settings.temperature,
         maxTokens: settings.maxTokens,
+        locale: settings.locale,
         image: image,
       );
       final trimmed = content.trim();
-      if (trimmed.isEmpty) throw ApiException('AI 返回为空');
+      if (trimmed.isEmpty) {
+        throw ApiException(_stateText(settings.locale, 'emptyAi'));
+      }
 
-      final filename = buildMdFilename(contact.name, aiMsg.createdAt);
+      final filename = replaceExtension(
+        buildMdFilenameFromTitle(trimmed),
+        settings.outputExtension,
+      );
       final updatedAi = aiMsg.copyWith(
         content: trimmed,
         status: MessageStatus.done,
@@ -709,10 +888,16 @@ class AppNotifier extends StateNotifier<AppState> {
       _patchAi(cid, aiMsg.id, updatedAi);
       await db.putMessage(updatedAi);
 
-      await _trySaveMd(contact, filename, trimmed, updatedAi);
+      await _trySaveMd(
+        contact,
+        filename,
+        trimmed,
+        updatedAi,
+        originalUserText: userMsg.content,
+      );
 
       final updatedContact = contact.copyWith(
-        lastMessage: '已生成笔记· $filename',
+        lastMessage: _generatedNoteMessage(settings.locale, filename),
         lastMessageAt: DateTime.now().millisecondsSinceEpoch,
         messageCount: contact.messageCount + 1,
       );
@@ -724,12 +909,12 @@ class AppNotifier extends StateNotifier<AppState> {
       );
     } catch (e) {
       final err = e.toString();
-      final updatedAi =
-          aiMsg.copyWith(status: MessageStatus.error, error: err);
+      final updatedAi = aiMsg.copyWith(status: MessageStatus.error, error: err);
       _patchAi(cid, aiMsg.id, updatedAi);
       await db.putMessage(updatedAi);
     } finally {
       state = state.copyWith(sending: false);
+      unawaited(PermissionService.startKeepAliveService());
     }
   }
 
@@ -746,8 +931,9 @@ class AppNotifier extends StateNotifier<AppState> {
     Contact contact,
     String filename,
     String content,
-    Message msg,
-  ) async {
+    Message msg, {
+    String? originalUserText,
+  }) async {
     final cid = contact.id;
     bool saved = false;
     try {
@@ -757,7 +943,7 @@ class AppNotifier extends StateNotifier<AppState> {
         await NoteWriter.saveMdNote(
           folderPath: contact.folderPath!,
           filename: filename,
-          content: content,
+          content: _withOriginalUserDetails(content, originalUserText ?? ''),
         );
         saved = true;
       }
@@ -773,6 +959,34 @@ class AppNotifier extends StateNotifier<AppState> {
 
   // ---------- helpers ----------
 
+  String _previousUserText(List<Message> messages, String assistantId) {
+    final idx = messages.indexWhere((m) => m.id == assistantId);
+    if (idx == -1) return '';
+    for (var i = idx - 1; i >= 0; i--) {
+      if (messages[i].role == MessageRole.user) {
+        return messages[i].content;
+      }
+    }
+    return '';
+  }
+
+  String _withOriginalUserDetails(String content, String originalUserText) {
+    final raw = originalUserText.trim();
+    final shown = raw.isEmpty ? '（无文本内容）' : _escapeHtml(raw);
+    return '${content.trimRight()}\n\n'
+        '<details>\n'
+        '<summary>原始用户发送文本</summary>\n\n'
+        '<pre>$shown</pre>\n\n'
+        '</details>';
+  }
+
+  String _escapeHtml(String text) {
+    return text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+  }
+
   String _randomEmoji() {
     final idx = DateTime.now().millisecondsSinceEpoch % avatarEmojis.length;
     return avatarEmojis[idx];
@@ -782,4 +996,58 @@ class AppNotifier extends StateNotifier<AppState> {
     final idx = DateTime.now().microsecondsSinceEpoch % avatarHues.length;
     return avatarHues[idx];
   }
+}
+
+String _generatedNoteMessage(String locale, String filename) {
+  return switch (locale) {
+    'en' => 'Note generated · $filename',
+    'fr' => 'Note générée · $filename',
+    'ru' => 'Заметка создана · $filename',
+    'es' => 'Nota generada · $filename',
+    'ja' => 'ノートを生成しました · $filename',
+    _ => '已生成笔记· $filename',
+  };
+}
+
+String _stateText(String locale, String key) {
+  final normalized = locale == 'system' ? 'zh' : locale;
+  return switch ((normalized, key)) {
+    ('en', 'folderMissing') =>
+      'This note has no save folder. Tap Rebind folder first.',
+    ('fr', 'folderMissing') =>
+      'Cette note n’a pas de dossier. Touchez d’abord Relier le dossier.',
+    ('ru', 'folderMissing') =>
+      'У этой заметки нет папки сохранения. Сначала перепривяжите папку.',
+    ('es', 'folderMissing') =>
+      'Esta nota no tiene carpeta. Vuelve a vincularla primero.',
+    ('ja', 'folderMissing') => 'このノートには保存フォルダがありません。先にフォルダを再設定してください。',
+    ('en', 'apiMissingFull') =>
+      'Fill in API Key / Base URL / Model in Settings first.',
+    ('fr', 'apiMissingFull') =>
+      'Renseignez d’abord API Key / Base URL / Modèle dans Réglages.',
+    ('ru', 'apiMissingFull') =>
+      'Сначала заполните API Key / Base URL / модель в настройках.',
+    ('es', 'apiMissingFull') =>
+      'Rellena primero API Key / Base URL / modelo en Ajustes.',
+    ('ja', 'apiMissingFull') => '先に設定で API Key / Base URL / モデルを入力してください。',
+    ('en', 'emptyAi') => 'AI returned empty content',
+    ('fr', 'emptyAi') => 'L’IA a renvoyé un contenu vide',
+    ('ru', 'emptyAi') => 'ИИ вернул пустой ответ',
+    ('es', 'emptyAi') => 'La IA devolvió contenido vacío',
+    ('ja', 'emptyAi') => 'AI の返答が空です',
+    ('en', 'taskInterrupted') =>
+      'Task was interrupted. You can retry or delete it.',
+    ('fr', 'taskInterrupted') =>
+      'La tâche a été interrompue. Vous pouvez la réessayer ou la supprimer.',
+    ('ru', 'taskInterrupted') =>
+      'Задача была прервана. Можно повторить или удалить её.',
+    ('es', 'taskInterrupted') =>
+      'La tarea se interrumpió. Puedes reintentarla o eliminarla.',
+    ('ja', 'taskInterrupted') => 'タスクが中断されました。再試行または削除できます。',
+    (_, 'folderMissing') => '当前笔记未绑定保存文件夹，请先点击「重新绑定」选择文件夹',
+    (_, 'apiMissingFull') => '请先在「设置」中填写 API Key / Base URL / 模型。',
+    (_, 'emptyAi') => 'AI 返回为空',
+    (_, 'taskInterrupted') => '任务已中断，可重试或删除',
+    _ => '当前笔记未绑定保存文件夹，请先点击「重新绑定」选择文件夹',
+  };
 }

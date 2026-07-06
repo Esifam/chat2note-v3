@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/l10n.dart';
 import '../../state/app_state.dart';
 import '../../state/providers.dart';
 import 'add_contact_dialog.dart';
@@ -27,6 +28,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
     final state = ref.watch(appNotifierProvider);
     final notifier = ref.read(appNotifierProvider.notifier);
     final cs = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     final filtered = state.contacts.where((c) {
       if (_search.isEmpty) return true;
@@ -40,13 +42,14 @@ class _AddressViewState extends ConsumerState<AddressView> {
         title: const Text('Chat2note'),
         actions: [
           IconButton(
-            tooltip: '搜索',
+            tooltip: l10n.search,
             icon: const Icon(Icons.search),
             onPressed: () async {
               final picked = await showSearch<String>(
                 context: context,
                 delegate: _ContactsSearchDelegate(
                   contacts: state.contacts,
+                  searchFieldLabelText: l10n.searchNotes,
                 ),
               );
               if (picked != null && picked.isNotEmpty && context.mounted) {
@@ -55,7 +58,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
             },
           ),
           IconButton(
-            tooltip: '添加笔记',
+            tooltip: l10n.addNote,
             icon: const Icon(Icons.person_add_alt),
             onPressed: () => _openAddDialog(context),
           ),
@@ -68,7 +71,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
             child: TextField(
               controller: _searchCtrl,
               decoration: InputDecoration(
-                hintText: '搜索笔记...',
+                hintText: l10n.searchNoteContent,
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _search.isEmpty
                     ? null
@@ -105,10 +108,12 @@ class _AddressViewState extends ConsumerState<AddressView> {
                     context, ref, filtered, state.searchHits, _search)
                 : filtered.isEmpty
                     ? _EmptyState(hasAny: state.contacts.isNotEmpty)
-                    : ListView.separated(
+                    : ReorderableListView.builder(
                     padding: const EdgeInsets.only(bottom: 80),
+                    buildDefaultDragHandles: false,
                     itemCount: filtered.length,
-                    separatorBuilder: (_, i) => const Divider(height: 1, indent: 72),
+                    onReorderItem: (oldIndex, newIndex) =>
+                        notifier.reorderContacts(oldIndex, newIndex),
                     itemBuilder: (context, i) {
                       final c = filtered[i];
                       return Dismissible(
@@ -125,109 +130,135 @@ class _AddressViewState extends ConsumerState<AddressView> {
                         },
                         onDismissed: (_) =>
                             notifier.deleteContact(c.id),
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: _hueColor(
-                              int.tryParse(c.color) ?? 150,
-                            ),
-                            child: Text(c.emoji, style: const TextStyle(fontSize: 22)),
-                          ),
-                          title: Row(
-                            children: [
-                              Text(c.name,
-                                  style: Theme.of(context).textTheme.bodyLarge),
-                              if (c.isDefault) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: cs.secondaryContainer,
-                                    borderRadius: BorderRadius.circular(6),
+                        child: Column(
+                          children: [
+                            ListTile(
+                              leading: GestureDetector(
+                                onLongPress: () => _openEditDialog(context, c),
+                                child: CircleAvatar(
+                                  backgroundColor: _hueColor(
+                                    int.tryParse(c.color) ?? 150,
                                   ),
                                   child: Text(
-                                    '默认',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: cs.onSecondaryContainer,
-                                    ),
+                                    c.emoji,
+                                    style: const TextStyle(fontSize: 22),
                                   ),
                                 ),
-                              ],
-                            ],
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.folder_outlined,
-                                      size: 12,
-                                      color: cs.onSurfaceVariant),
-                                  const SizedBox(width: 3),
-                                  Expanded(
-                                    child: Text(
-                                      c.fileAddress,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                              color: cs.onSurfaceVariant),
-                                      overflow: TextOverflow.ellipsis,
+                              ),
+                              title: ReorderableDelayedDragStartListener(
+                                index: i,
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      c.name,
+                                      style:
+                                          Theme.of(context).textTheme.bodyLarge,
                                     ),
-                                  ),
+                                    if (c.isDefault) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: cs.secondaryContainer,
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          l10n.defaultBadge,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: cs.onSecondaryContainer,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              subtitle: ReorderableDelayedDragStartListener(
+                                index: i,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(Icons.folder_outlined,
+                                            size: 12,
+                                            color: cs.onSurfaceVariant),
+                                        const SizedBox(width: 3),
+                                        Expanded(
+                                          child: Text(
+                                            c.fileAddress,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                    color:
+                                                        cs.onSurfaceVariant),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if ((c.lastMessage ?? '').isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          c.lastMessage!,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                  color: cs.onSurfaceVariant),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              trailing: PopupMenuButton<String>(
+                                icon: const Icon(Icons.more_vert),
+                                onSelected: (v) async {
+                                  if (v == 'default') {
+                                    await notifier.setDefaultContact(c.id);
+                                  } else if (v == 'delete') {
+                                    if (await _confirmDelete(context, c.name)) {
+                                      await notifier.deleteContact(c.id);
+                                    }
+                                  } else if (v == 'rebind') {
+                                    final ok =
+                                        await notifier.rebindFolder(c.id);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                            content: Text(ok
+                                                ? context.l10n
+                                                    .reboundTo(c.fileAddress)
+                                                : context
+                                                    .l10n.selectionCanceled)),
+                                      );
+                                    }
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                      value: 'default',
+                                      child: Text(l10n.setAsDefaultNote)),
+                                  PopupMenuItem(
+                                      value: 'rebind',
+                                      child: Text(l10n.rebindFolder)),
+                                  PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(l10n.deleteNote)),
                                 ],
                               ),
-                              if ((c.lastMessage ?? '').isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: Text(
-                                    c.lastMessage!,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                            color: cs.onSurfaceVariant),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
+                              onTap: () => notifier.openContact(c.id),
+                            ),
+                            const Divider(height: 1, indent: 72),
                             ],
-                          ),
-                          trailing: PopupMenuButton<String>(
-                            icon: const Icon(Icons.more_vert),
-                            onSelected: (v) async {
-                              if (v == 'default') {
-                                await notifier.setDefaultContact(c.id);
-                              } else if (v == 'delete') {
-                                if (await _confirmDelete(context, c.name)) {
-                                  await notifier.deleteContact(c.id);
-                                }
-} else if (v == 'rebind') {
-                                final ok = await notifier.rebindFolder(c.id);
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                        content: Text(ok
-                                            ? '已重新绑定 ${c.fileAddress}'
-                                            : '已取消选择')),
-                                  );
-                                }
-                              }
-                            },
-                            itemBuilder: (_) => [
-                              const PopupMenuItem(
-                                  value: 'default',
-                                  child: Text('设为默认笔记')),
-                              const PopupMenuItem(
-                                  value: 'rebind',
-                                  child: Text('重新绑定文件夹')),
-                              const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('删除笔记')),
-                            ],
-                          ),
-                          onTap: () => notifier.openContact(c.id),
                         ),
                       );
                     },
@@ -238,7 +269,7 @@ class _AddressViewState extends ConsumerState<AddressView> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openAddDialog(context),
         icon: const Icon(Icons.person_add_alt),
-        label: const Text('添加'),
+        label: Text(l10n.add),
       ),
     );
   }
@@ -250,19 +281,26 @@ class _AddressViewState extends ConsumerState<AddressView> {
     );
   }
 
+  Future<void> _openEditDialog(BuildContext context, Contact contact) async {
+    await showDialog(
+      context: context,
+      builder: (_) => AddContactDialog(contact: contact),
+    );
+  }
+
   Future<bool> _confirmDelete(BuildContext context, String name) async {
     final res = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('删除笔记'),
-        content: Text('确定删除「$name」及其全部发送记录？'),
+        title: Text(context.l10n.deleteNote),
+        content: Text(context.l10n.confirmDeleteNote(name)),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
+              child: Text(context.l10n.cancel)),
           FilledButton.tonal(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('删除')),
+              child: Text(context.l10n.delete)),
         ],
       ),
     );
@@ -295,7 +333,7 @@ class _PermissionBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '需要授予「所有文件访问」权限',
+                  context.l10n.allFilesPermissionTitle,
                   style: TextStyle(
                     color: cs.onTertiaryContainer,
                     fontWeight: FontWeight.w600,
@@ -303,7 +341,7 @@ class _PermissionBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '笔记将保存到设备 Documents/<笔记名>/。',
+                  context.l10n.allFilesPermissionBody,
                   style: TextStyle(
                       color: cs.onTertiaryContainer, fontSize: 12),
                 ),
@@ -316,11 +354,11 @@ class _PermissionBanner extends StatelessWidget {
             children: [
               FilledButton(
                 onPressed: onGrant,
-                child: const Text('授予'),
+                child: Text(context.l10n.grant),
               ),
               TextButton(
                 onPressed: onRefresh,
-                child: const Text('已授权？刷新'),
+                child: Text(context.l10n.refreshGranted),
               ),
             ],
           ),
@@ -347,7 +385,7 @@ Widget _buildSearchResults(
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: Text(
-              '笔记',
+              context.l10n.notes,
               style: TextStyle(
                 color: cs.onSurfaceVariant,
                 fontSize: 12,
@@ -370,7 +408,7 @@ Widget _buildSearchResults(
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: Text(
-              '发送记录',
+              context.l10n.sendRecords,
               style: TextStyle(
                 color: cs.onSurfaceVariant,
                 fontSize: 12,
@@ -395,7 +433,7 @@ Widget _buildSearchResults(
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Center(
               child: Text(
-                '没有匹配的发送记录',
+                context.l10n.noMatchingSendRecords,
                 style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
               ),
             ),
@@ -457,12 +495,12 @@ class _EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              hasAny ? '没有匹配的笔记' : '还没有笔记',
+              hasAny ? context.l10n.noMatchingNotes : context.l10n.noNotesYet,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 4),
             Text(
-              hasAny ? '试试换个关键词' : '点击右下角「添加」开始',
+              hasAny ? context.l10n.tryAnotherKeyword : context.l10n.tapAddToStart,
               style: TextStyle(color: cs.onSurfaceVariant),
             ),
           ],
@@ -473,18 +511,20 @@ class _EmptyState extends StatelessWidget {
 }
 
 Color _hueColor(int hue) {
-  return HSVColor.fromAHSV(1.0, hue.toDouble(), 0.4, 0.85).toColor();
+  return HSVColor.fromAHSV(1.0, hue.toDouble(), 0.3, 0.75).toColor();
 }
 
 class _ContactsSearchDelegate extends SearchDelegate<String> {
   _ContactsSearchDelegate({
     required this.contacts,
+    required this.searchFieldLabelText,
   });
 
   final List<Contact> contacts;
+  final String searchFieldLabelText;
 
   @override
-  String get searchFieldLabel => '搜索笔记';
+  String get searchFieldLabel => searchFieldLabelText;
 
   @override
   List<Widget>? buildActions(BuildContext context) {

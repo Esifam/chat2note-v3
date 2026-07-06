@@ -2,12 +2,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../domain/default_settings.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_state.dart';
 import '../../state/providers.dart';
 
 class AddContactDialog extends ConsumerStatefulWidget {
-  const AddContactDialog({super.key});
+  final Contact? contact;
+
+  const AddContactDialog({super.key, this.contact});
 
   @override
   ConsumerState<AddContactDialog> createState() => _AddContactDialogState();
@@ -16,6 +18,7 @@ class AddContactDialog extends ConsumerStatefulWidget {
 class _AddContactDialogState extends ConsumerState<AddContactDialog> {
   final _nameCtrl = TextEditingController();
   String _emoji = '';
+  int _hue = 150;
   String? _folderPath;
   bool _makeDefault = false;
   bool _pickingFolder = false;
@@ -24,8 +27,19 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
   @override
   void initState() {
     super.initState();
-    _emoji = avatarEmojis[DateTime.now().millisecondsSinceEpoch %
-        avatarEmojis.length];
+    final contact = widget.contact;
+    if (contact != null) {
+      _nameCtrl.text = contact.name;
+      _emoji = contact.emoji;
+      _hue = int.tryParse(contact.color) ?? 150;
+      _folderPath = contact.folderPath;
+      _makeDefault = contact.isDefault;
+    } else {
+      _emoji = avatarEmojis[DateTime.now().millisecondsSinceEpoch %
+          avatarEmojis.length];
+      _hue = avatarHues[DateTime.now().microsecondsSinceEpoch %
+          avatarHues.length];
+    }
   }
 
   @override
@@ -53,168 +67,219 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final notifier = ref.read(appNotifierProvider.notifier);
+    final l10n = context.l10n;
 
     return AlertDialog(
-      title: const Text('添加笔记'),
-      content: SizedBox(
+      title: Text(widget.contact == null ? l10n.addNote : l10n.editNote),
+      content: SingleChildScrollView(
+        child: SizedBox(
         width: 320,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(labelText: '笔记名称'),
-              autofocus: true,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.done,
-            ),
-            const SizedBox(height: 16),
-            Text('头像', style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 48,
-              child: GridView.builder(
-                scrollDirection: Axis.horizontal,
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 1,
-                  childAspectRatio: 1,
-                  mainAxisSpacing: 8,
-                ),
-                itemCount: avatarEmojis.length,
-                itemBuilder: (context, i) {
-                  final e = avatarEmojis[i];
-                  final selected = e == _emoji;
-                  return GestureDetector(
-                    onTap: () => setState(() => _emoji = e),
-                    child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? cs.primaryContainer
-                            : cs.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(12),
-                        border: selected
-                            ? Border.all(color: cs.primary, width: 2)
-                            : null,
-                      ),
-                      child: Text(e, style: const TextStyle(fontSize: 22)),
-                    ),
-                  );
-                },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                decoration: InputDecoration(labelText: l10n.noteName),
+                autofocus: true,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.done,
               ),
-            ),
-            const SizedBox(height: 16),
-            // Folder picker
-            InkWell(
-              onTap: _pickingFolder ? null : _pickFolder,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: _folderPath == null
-                      ? cs.tertiaryContainer
-                      : cs.secondaryContainer,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
+              const SizedBox(height: 16),
+              Text(l10n.avatar, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 48,
+                child: GridView.builder(
+                  scrollDirection: Axis.horizontal,
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 1,
+                    childAspectRatio: 1,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: avatarEmojis.length,
+                  itemBuilder: (context, i) {
+                    final e = avatarEmojis[i];
+                    final selected = e == _emoji;
+                    return GestureDetector(
+                      onTap: () => setState(() => _emoji = e),
+                      child: Container(
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? cs.primaryContainer
+                              : cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(12),
+                          border: selected
+                              ? Border.all(color: cs.primary, width: 2)
+                              : null,
+                        ),
+                        child: Text(e, style: const TextStyle(fontSize: 22)),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(l10n.themeColor,
+                  style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: avatarHues.map((h) {
+                    final selected = h == _hue;
+                    return GestureDetector(
+                      onTap: () => setState(() => _hue = h),
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: HSVColor.fromAHSV(
+                            1.0,
+                            h.toDouble(),
+                            0.35,
+                            0.45,
+                          ).toColor(),
+                          shape: BoxShape.circle,
+                          border: selected
+                              ? Border.all(color: cs.onSurface, width: 3)
+                              : null,
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              // Folder picker
+              InkWell(
+                onTap: _pickingFolder ? null : _pickFolder,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
                     color: _folderPath == null
-                        ? cs.outlineVariant
-                        : cs.primary.withValues(alpha: 0.6),
+                        ? cs.tertiaryContainer
+                        : cs.secondaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _folderPath == null
+                          ? cs.outlineVariant
+                          : cs.primary.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _folderPath == null
+                            ? Icons.folder_open_outlined
+                            : Icons.folder,
+                        color: _folderPath == null
+                            ? cs.onTertiaryContainer
+                            : cs.onSecondaryContainer,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _folderPath == null
+                                  ? l10n.selectSaveFolder
+                                  : l10n.saveFolderSelected,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: _folderPath == null
+                                    ? cs.onTertiaryContainer
+                                    : cs.onSecondaryContainer,
+                                fontSize: 13,
+                              ),
+                            ),
+                            if (_folderPath != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                _folderPath!,
+                                style: TextStyle(
+                                  color: cs.onSecondaryContainer,
+                                  fontSize: 11,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (_pickingFolder)
+                        const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                    ],
                   ),
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Icon(
-                      _folderPath == null
-                          ? Icons.folder_open_outlined
-                          : Icons.folder,
-                      color: _folderPath == null
-                          ? cs.onTertiaryContainer
-                          : cs.onSecondaryContainer,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _folderPath == null ? '点击选择保存文件夹' : '保存文件夹已选择',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: _folderPath == null
-                                  ? cs.onTertiaryContainer
-                                  : cs.onSecondaryContainer,
-                              fontSize: 13,
-                            ),
-                          ),
-                          if (_folderPath != null) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              _folderPath!,
-                              style: TextStyle(
-                                color: cs.onSecondaryContainer,
-                                fontSize: 11,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (_pickingFolder)
-                      const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                  ],
-                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('设为默认笔记'),
-              value: _makeDefault,
-              onChanged: (v) => setState(() => _makeDefault = v),
-            ),
-            if (_error != null)
-              Text(_error!, style: TextStyle(color: cs.error, fontSize: 12)),
-          ],
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.setAsDefaultNote),
+                value: _makeDefault,
+                onChanged: (v) => setState(() => _makeDefault = v),
+              ),
+              if (_error != null)
+                Text(_error!, style: TextStyle(color: cs.error, fontSize: 12)),
+            ],
+          ),
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: () async {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) {
-              setState(() => _error = '请输入笔记名称');
+              setState(() => _error = l10n.enterNoteName);
               return;
             }
             if (_folderPath == null) {
-              setState(() => _error = '请先选择保存文件夹');
+              setState(() => _error = l10n.selectFolderFirst);
               return;
             }
-            final contact = await notifier.addContact(
-              name: name,
-              emoji: _emoji,
-              folderPath: _folderPath!,
-              makeDefault: _makeDefault,
-            );
-            if (context.mounted) {
-              Navigator.pop(context);
-              await notifier.openContact(contact.id);
+            if (widget.contact == null) {
+              final contact = await notifier.addContact(
+                name: name,
+                emoji: _emoji,
+                color: _hue.toString(),
+                folderPath: _folderPath!,
+                makeDefault: _makeDefault,
+              );
+              if (context.mounted) {
+                Navigator.pop(context);
+                await notifier.openContact(contact.id);
+              }
+            } else {
+              await notifier.updateContact(
+                id: widget.contact!.id,
+                name: name,
+                emoji: _emoji,
+                color: _hue.toString(),
+                folderPath: _folderPath!,
+                makeDefault: _makeDefault,
+              );
+              if (context.mounted) Navigator.pop(context);
             }
           },
-          child: const Text('添加'),
+          child: Text(widget.contact == null ? l10n.add : l10n.save),
         ),
       ],
     );

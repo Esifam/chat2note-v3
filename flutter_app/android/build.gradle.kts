@@ -8,6 +8,14 @@ allprojects {
     }
 }
 
+subprojects {
+    afterEvaluate {
+        extensions.findByName("android")
+            ?.let { it as? com.android.build.gradle.BaseExtension }
+            ?.compileSdkVersion(36)
+    }
+}
+
 val newBuildDir: Directory =
     rootProject.layout.buildDirectory
         .dir("../../build")
@@ -20,13 +28,6 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
-}
-subprojects {
-    afterEvaluate {
-        extensions.findByType<com.android.build.gradle.BaseExtension>()?.let { ext ->
-            ext.compileSdkVersion(36)
-        }
-    }
 }
 
 tasks.register<Delete>("clean") {

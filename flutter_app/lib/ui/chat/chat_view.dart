@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/filename.dart';
+import '../../l10n/l10n.dart';
 import '../../domain/models.dart';
 import '../../services/image_picker_service.dart';
+import '../../services/audio_recorder_service.dart';
 import '../../state/app_state.dart';
 import '../../state/providers.dart';
 import 'message_bubble.dart';
@@ -25,24 +30,49 @@ class _ChatViewState extends ConsumerState<ChatView> {
   bool _editing = false;
   String? _deleteTarget;
   PickedImage? _pendingImage;
+  RecordedAudio? _pendingAudio;
   bool _pickingImage = false;
+  bool _recording = false;
+  bool _recordPressActive = false;
+  double _recordProgress = 0;
+  Timer? _recordTimer;
+  int? _recordStartedAt;
+  final _audioRecorder = AudioRecorderService();
+  String? _lastContactId;
+  int _lastMessageCount = 0;
+  bool _userScrolling = false;
+  int _scrollGeneration = 0;
 
   @override
   void dispose() {
     _smallCtrl.dispose();
     _bigCtrl.dispose();
     _scrollCtrl.dispose();
+    _recordTimer?.cancel();
+    _audioRecorder.dispose();
     super.dispose();
   }
 
-  void _scrollToBottom() {
+  bool get _isNearBottom {
+    if (!_scrollCtrl.hasClients) return true;
+    return _scrollCtrl.position.extentAfter < 220;
+  }
+
+  void _scrollToBottom({bool animated = true}) {
+    final generation = ++_scrollGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollCtrl.hasClients) {
-        _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-        );
+      if (_scrollCtrl.hasClients && generation == _scrollGeneration) {
+        if (animated && (_userScrolling || !_isNearBottom)) return;
+        final target = _scrollCtrl.position.maxScrollExtent;
+        if (animated) {
+          _scrollCtrl.animateTo(
+            target,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+          );
+        } else {
+          _scrollCtrl.jumpTo(target);
+        }
       }
     });
   }
@@ -53,17 +83,28 @@ class _ChatViewState extends ConsumerState<ChatView> {
     final notifier = ref.read(appNotifierProvider.notifier);
     final cs = Theme.of(context).colorScheme;
 
-    final contact = state.contacts
-        .firstWhere((c) => c.id == state.activeContactId, orElse: () => _nullContact);
+    final contact = state.contacts.firstWhere(
+      (c) => c.id == state.activeContactId,
+      orElse: () => _nullContact,
+    );
     if (state.activeContactId == null || contact.id == '__null') {
       return Scaffold(
-        appBar: AppBar(title: const Text('发送')),
-        body: const Center(child: Text('请先在「全部」中添加笔记')),
+        appBar: AppBar(title: Text(context.l10n.send)),
+        body: Center(child: Text(context.l10n.addNoteFirst)),
       );
     }
 
     final messages = state.messagesByContact[contact.id] ?? const <Message>[];
-    _scrollToBottom();
+    if (_lastContactId != contact.id) {
+      _lastContactId = contact.id;
+      _lastMessageCount = messages.length;
+      _scrollToBottom(animated: false);
+    } else if (messages.length > _lastMessageCount) {
+      _lastMessageCount = messages.length;
+      _scrollToBottom();
+    } else {
+      _lastMessageCount = messages.length;
+    }
 
     // Handle inbound share intent: fill composer text + attach image.
     final pending = state.pendingShare;
@@ -82,8 +123,10 @@ class _ChatViewState extends ConsumerState<ChatView> {
             ext,
           );
           setState(() {
-            _pendingImage =
-                PickedImage(dataUrl: pending.imageDataUrl!, filename: fname);
+            _pendingImage = PickedImage(
+              dataUrl: pending.imageDataUrl!,
+              filename: fname,
+            );
           });
         }
         notifier.consumePendingShare();
@@ -100,9 +143,12 @@ class _ChatViewState extends ConsumerState<ChatView> {
         title: Row(
           children: [
             CircleAvatar(
-              backgroundColor:
-                  HSVColor.fromAHSV(1.0, (int.tryParse(contact.color) ?? 150).toDouble(), 0.4, 0.85)
-                      .toColor(),
+              backgroundColor: HSVColor.fromAHSV(
+                1.0,
+                (int.tryParse(contact.color) ?? 150).toDouble(),
+                0.3,
+                0.75,
+              ).toColor(),
               child: Text(contact.emoji, style: const TextStyle(fontSize: 18)),
             ),
             const SizedBox(width: 8),
@@ -110,20 +156,30 @@ class _ChatViewState extends ConsumerState<ChatView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(contact.name,
-                      style: Theme.of(context).textTheme.titleMedium),
-                  Row(children: [
-                    Icon(Icons.folder_outlined, size: 12, color: cs.onSurfaceVariant),
-                    const SizedBox(width: 3),
-                    Expanded(
-                      child: Text(
-                        contact.fileAddress,
-                        style: TextStyle(
-                            fontSize: 11, color: cs.onSurfaceVariant),
-                        overflow: TextOverflow.ellipsis,
+                  Text(
+                    contact.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.folder_outlined,
+                        size: 12,
+                        color: cs.onSurfaceVariant,
                       ),
-                    ),
-                  ]),
+                      const SizedBox(width: 3),
+                      Expanded(
+                        child: Text(
+                          contact.fileAddress,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onSurfaceVariant,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -137,14 +193,19 @@ class _ChatViewState extends ConsumerState<ChatView> {
                   await notifier.rebindFolder(contact.id);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('已重新绑定 ${contact.fileAddress}')),
+                      SnackBar(
+                        content: Text(context.l10n.reboundTo(contact.fileAddress)),
+                      ),
                     );
                   }
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(value: 'clear', child: Text('清空聊天')),
-                const PopupMenuItem(value: 'rebind', child: Text('重新绑定文件夹')),
+                PopupMenuItem(value: 'clear', child: Text(context.l10n.clearChat)),
+                PopupMenuItem(
+                  value: 'rebind',
+                  child: Text(context.l10n.rebindFolder),
+                ),
               ],
             ),
           ],
@@ -155,61 +216,89 @@ class _ChatViewState extends ConsumerState<ChatView> {
           : Column(
               children: [
                 if (contact.folderPath == null || contact.folderPath!.isEmpty)
-                  _noFolderBanner(context,
-                      rebind: () async {
-                        final ok = await notifier.rebindFolder(contact.id);
-                        if (context.mounted && ok) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('已重新绑定文件夹')),
-                          );
-                        }
-                      }),
+                  _noFolderBanner(
+                    context,
+                    rebind: () async {
+                      final ok = await notifier.rebindFolder(contact.id);
+                      if (context.mounted && ok) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(context.l10n.reboundFolderDone)),
+                        );
+                      }
+                    },
+                  ),
                 if (!state.allFilesGranted)
-                  _permBanner(context,
-                      grant: () => notifier.requestPermission(),
-                      refresh: () => notifier.refreshPermission()),
+                  _permBanner(
+                    context,
+                    grant: () => notifier.requestPermission(),
+                    refresh: () => notifier.refreshPermission(),
+                  ),
                 Expanded(
                   child: messages.isEmpty
                       ? _welcome(cs)
-                      : ListView.builder(
-                          controller: _scrollCtrl,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          itemCount: messages.length,
-                          itemBuilder: (context, i) {
-                            final m = messages[i];
-                            return MessageBubble(
-                              message: m,
-                              onPreview: m.role == MessageRole.assistant && m.content.isNotEmpty
-                                  ? () => _showPreview(context, contact, m)
-                                  : null,
-                              onCopy: m.content.isNotEmpty
-                                  ? () async {
-                                      await Clipboard.setData(
-                                          ClipboardData(text: m.content));
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(const SnackBar(
-                                                content: Text('已复制内容')));
-                                      }
-                                    }
-                                  : null,
-                              onReSave: m.role == MessageRole.assistant &&
-                                      m.content.isNotEmpty
-                                  ? () {
-                                      notifier.reSaveMd(m.id);
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(SnackBar(
-                                              content: Text(
-                                                  '已重新保存 ${m.fileName ?? ""}')));
-                                    }
-                                  : null,
-                              onRetry: m.role == MessageRole.assistant
-                                  ? () => notifier.retryMessage(m.id)
-                                  : null,
-                              onDelete: () =>
-                                  setState(() => _deleteTarget = m.id),
-                            );
+                      : NotificationListener<UserScrollNotification>(
+                          onNotification: (notification) {
+                            _userScrolling =
+                                notification.direction != ScrollDirection.idle;
+                            return false;
                           },
+                          child: ListView.builder(
+                            controller: _scrollCtrl,
+                            scrollCacheExtent: ScrollCacheExtent.pixels(480),
+                            addAutomaticKeepAlives: false,
+                            addRepaintBoundaries: true,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            itemCount: messages.length,
+                            itemBuilder: (context, i) {
+                              final m = messages[i];
+                              return MessageBubble(
+                                key: ValueKey(m.id),
+                                message: m,
+                                onPreview:
+                                    m.role == MessageRole.assistant &&
+                                        m.content.isNotEmpty
+                                    ? () => _showPreview(context, contact, m)
+                                    : null,
+                                onCopy: m.content.isNotEmpty
+                                    ? () async {
+                                        await Clipboard.setData(
+                                          ClipboardData(text: m.content),
+                                        );
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            SnackBar(
+                                              content: Text(context.l10n.copied),
+                                            ),
+                                          );
+                                        }
+                                      }
+                                    : null,
+                                onReSave:
+                                    m.role == MessageRole.assistant &&
+                                        m.content.isNotEmpty
+                                    ? () {
+                                        notifier.reSaveMd(m.id);
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              context.l10n.resaved(m.fileName ?? ''),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    : null,
+                                onRetry: m.role == MessageRole.assistant
+                                    ? () => notifier.retryMessage(m.id)
+                                    : null,
+                                onDelete: () =>
+                                    setState(() => _deleteTarget = m.id),
+                              );
+                            },
+                          ),
                         ),
                 ),
                 if (_deleteTarget != null)
@@ -227,22 +316,32 @@ class _ChatViewState extends ConsumerState<ChatView> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.chat_bubble_outline_rounded,
-                size: 80, color: cs.onSurfaceVariant),
+            Icon(
+              Icons.chat_bubble_outline_rounded,
+              size: 80,
+              color: cs.onSurfaceVariant,
+            ),
             const SizedBox(height: 16),
-            Text('发送任意文字或想法',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              context.l10n.sendAnythingTitle,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 4),
-            Text('AI 会自动整理为 Obsidian Markdown 笔记',
-                style: TextStyle(color: cs.onSurfaceVariant)),
+            Text(
+              context.l10n.sendAnythingSubtitle,
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _permBanner(BuildContext context,
-      {required VoidCallback grant, required VoidCallback refresh}) {
+  Widget _permBanner(
+    BuildContext context, {
+    required VoidCallback grant,
+    required VoidCallback refresh,
+  }) {
     final cs = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -251,23 +350,24 @@ class _ChatViewState extends ConsumerState<ChatView> {
         color: cs.tertiaryContainer,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(children: [
-        Icon(Icons.folder_shared_outlined, color: cs.onTertiaryContainer),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            '笔记保存需要「所有文件访问」权限',
-            style: TextStyle(color: cs.onTertiaryContainer, fontSize: 12),
+      child: Row(
+        children: [
+          Icon(Icons.folder_shared_outlined, color: cs.onTertiaryContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              context.l10n.permissionNeedAllFiles,
+              style: TextStyle(color: cs.onTertiaryContainer, fontSize: 12),
+            ),
           ),
-        ),
-        FilledButton(onPressed: grant, child: const Text('授予')),
-        TextButton(onPressed: refresh, child: const Text('已授权')),
-      ]),
+          FilledButton(onPressed: grant, child: Text(context.l10n.grant)),
+          TextButton(onPressed: refresh, child: Text(context.l10n.granted)),
+        ],
+      ),
     );
   }
 
-  Widget _noFolderBanner(BuildContext context,
-      {required VoidCallback rebind}) {
+  Widget _noFolderBanner(BuildContext context, {required VoidCallback rebind}) {
     final cs = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -276,24 +376,26 @@ class _ChatViewState extends ConsumerState<ChatView> {
         color: cs.errorContainer,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(children: [
-        Icon(Icons.folder_off_outlined, color: cs.onErrorContainer),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            '该笔记未绑定保存文件夹',
-            style: TextStyle(color: cs.onErrorContainer, fontSize: 12),
+      child: Row(
+        children: [
+          Icon(Icons.folder_off_outlined, color: cs.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              context.l10n.noteNoFolder,
+              style: TextStyle(color: cs.onErrorContainer, fontSize: 12),
+            ),
           ),
-        ),
-        FilledButton.tonal(
-          onPressed: rebind,
-          style: FilledButton.styleFrom(
-            backgroundColor: cs.onErrorContainer,
-            foregroundColor: cs.errorContainer,
+          FilledButton.tonal(
+            onPressed: rebind,
+            style: FilledButton.styleFrom(
+              backgroundColor: cs.onErrorContainer,
+              foregroundColor: cs.errorContainer,
+            ),
+            child: Text(context.l10n.bind),
           ),
-          child: const Text('绑定'),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 
@@ -306,14 +408,20 @@ class _ChatViewState extends ConsumerState<ChatView> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_pendingImage != null) _pendingPreview(cs),
+          if (_recording) _recordingProgress(cs),
+          if (_pendingImage != null || _pendingAudio != null) _pendingPreview(cs),
           Padding(
-            padding: EdgeInsets.fromLTRB(8, 6, 8, 6 + MediaQuery.viewInsetsOf(context).bottom),
+            padding: EdgeInsets.fromLTRB(
+              8,
+              6,
+              8,
+              6 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 IconButton(
-                  tooltip: '选择图片',
+                  tooltip: context.l10n.pickImage,
                   icon: _pickingImage
                       ? const SizedBox(
                           width: 18,
@@ -323,8 +431,9 @@ class _ChatViewState extends ConsumerState<ChatView> {
                       : const Icon(Icons.add_photo_alternate_outlined),
                   onPressed: _pickingImage ? null : () => _pickImage(context),
                 ),
+                _recordButton(context, cs, contact),
                 IconButton(
-                  tooltip: '展开编辑',
+                  tooltip: context.l10n.expandEditor,
                   icon: const Icon(Icons.keyboard_alt_outlined),
                   onPressed: () {
                     _bigCtrl.text = _smallCtrl.text;
@@ -339,15 +448,17 @@ class _ChatViewState extends ConsumerState<ChatView> {
                     enabled: !sending,
                     textInputAction: TextInputAction.send,
                     decoration: InputDecoration(
-                      hintText: '输入内容（回车发送）',
+                      hintText: context.l10n.expandEditorHint,
                       filled: true,
                       fillColor: cs.surfaceContainerHighest,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
                         borderSide: BorderSide.none,
                       ),
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
                     ),
                     onSubmitted: sending ? null : (v) => _send(v),
                   ),
@@ -359,7 +470,10 @@ class _ChatViewState extends ConsumerState<ChatView> {
                         child: SizedBox(
                           width: 22,
                           height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: cs.primary,
+                          ),
                         ),
                       )
                     : IconButton.filled(
@@ -374,6 +488,18 @@ class _ChatViewState extends ConsumerState<ChatView> {
     );
   }
 
+  Widget _recordingProgress(ColorScheme cs) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: LinearProgressIndicator(
+        value: _recordProgress.clamp(0, 1),
+        minHeight: 4,
+        borderRadius: BorderRadius.circular(99),
+        backgroundColor: cs.surfaceContainerHighest,
+      ),
+    );
+  }
+
   Widget _pendingPreview(ColorScheme cs) {
     return Container(
       margin: const EdgeInsets.fromLTRB(8, 4, 8, 0),
@@ -384,19 +510,37 @@ class _ChatViewState extends ConsumerState<ChatView> {
       ),
       child: Row(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.memory(
-              _dataUrlToBytes(_pendingImage!.dataUrl),
+          if (_pendingImage != null) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(
+                _dataUrlToBytes(_pendingImage!.dataUrl),
+                width: 48,
+                height: 48,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          if (_pendingAudio != null) ...[
+            Container(
               width: 48,
               height: 48,
-              fit: BoxFit.cover,
+              decoration: BoxDecoration(
+                color: cs.primaryContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(Icons.graphic_eq, color: cs.onPrimaryContainer),
             ),
-          ),
-          const SizedBox(width: 8),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             child: Text(
-              _pendingImage!.filename,
+              [
+                if (_pendingImage != null) _pendingImage!.filename,
+                if (_pendingAudio != null)
+                  '${_pendingAudio!.filename} · ${_formatDuration(_pendingAudio!.durationMs)}',
+              ].join('  '),
               style: const TextStyle(fontSize: 12),
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
@@ -405,9 +549,49 @@ class _ChatViewState extends ConsumerState<ChatView> {
           IconButton(
             icon: const Icon(Icons.close),
             iconSize: 18,
-            onPressed: () => setState(() => _pendingImage = null),
+            onPressed: () => setState(() {
+              _pendingImage = null;
+              _pendingAudio = null;
+            }),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _recordButton(BuildContext context, ColorScheme cs, Contact contact) {
+    final disabled = _pickingImage || contact.folderPath == null || contact.folderPath!.isEmpty;
+    final color = _recording ? cs.error : cs.onSurfaceVariant;
+    return Tooltip(
+      message: context.l10n.holdToRecord,
+      child: Listener(
+        onPointerDown: disabled
+            ? null
+            : (_) {
+                _recordPressActive = true;
+                unawaited(_startRecording(contact));
+              },
+        onPointerUp: disabled
+            ? null
+            : (_) {
+                _recordPressActive = false;
+                unawaited(_finishRecording(save: true));
+              },
+        onPointerCancel: disabled
+            ? null
+            : (_) {
+                _recordPressActive = false;
+                unawaited(_finishRecording(save: true));
+              },
+        child: SizedBox.square(
+          dimension: 48,
+          child: Center(
+            child: Icon(
+              _recording ? Icons.mic : Icons.mic_none_outlined,
+              color: disabled ? cs.onSurface.withValues(alpha: 0.38) : color,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -426,7 +610,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.photo_outlined),
-                  title: const Text('从图库选'),
+                  title: Text(context.l10n.pickFromGallery),
                   onTap: () async {
                     final r = await ImagePickerService.pickViaGallery();
                     if (sheetCtx.mounted) Navigator.pop(sheetCtx, r);
@@ -434,7 +618,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.camera_alt_outlined),
-                  title: const Text('拍照'),
+                  title: Text(context.l10n.takePhoto),
                   onTap: () async {
                     final r = await ImagePickerService.pickViaCamera();
                     if (sheetCtx.mounted) Navigator.pop(sheetCtx, r);
@@ -442,7 +626,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.folder_open_outlined),
-                  title: const Text('从文件选'),
+                  title: Text(context.l10n.pickFromFile),
                   onTap: () async {
                     final r = await ImagePickerService.pickViaFile();
                     if (sheetCtx.mounted) Navigator.pop(sheetCtx, r);
@@ -464,6 +648,83 @@ class _ChatViewState extends ConsumerState<ChatView> {
     }
   }
 
+  Future<void> _startRecording(Contact contact) async {
+    if (_recording || contact.folderPath == null || contact.folderPath!.isEmpty) return;
+    final ok = await _audioRecorder.hasPermission();
+    if (!ok) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.recordPermissionDenied)),
+      );
+      return;
+    }
+    try {
+      await _audioRecorder.start(
+        noteFolderPath: contact.folderPath!,
+        contactName: contact.name,
+      );
+      if (!mounted) return;
+      setState(() {
+        _recording = true;
+        _recordProgress = 0;
+        _recordStartedAt = DateTime.now().millisecondsSinceEpoch;
+      });
+      if (!_recordPressActive) {
+        unawaited(_finishRecording(save: true));
+        return;
+      }
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        final startedAt = _recordStartedAt;
+        if (startedAt == null || !mounted) return;
+        final elapsed = DateTime.now().millisecondsSinceEpoch - startedAt;
+        final progress = elapsed / 30000;
+        setState(() => _recordProgress = progress.clamp(0, 1));
+        if (elapsed >= 30000) {
+          _recordPressActive = false;
+          unawaited(_finishRecording(save: true));
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.recordFailed)),
+      );
+    }
+  }
+
+  Future<void> _finishRecording({required bool save}) async {
+    if (!_recording) return;
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    setState(() {
+      _recording = false;
+      _recordProgress = 0;
+      _recordStartedAt = null;
+    });
+    try {
+      final audio = save ? await _audioRecorder.stop() : null;
+      if (audio != null && mounted) {
+        setState(() => _pendingAudio = audio);
+      } else if (save && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.recordFailed)),
+        );
+      }
+    } catch (_) {
+      await _audioRecorder.cancel();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.recordFailed)),
+      );
+    }
+  }
+
+  String _formatDuration(int durationMs) {
+    final seconds = (durationMs / 1000).ceil().clamp(0, 30);
+    return '0:${seconds.toString().padLeft(2, '0')}';
+  }
+
   Widget _buildEditor(BuildContext context, WidgetRef ref, Contact contact) {
     final cs = Theme.of(context).colorScheme;
     final sending = ref.watch(appNotifierProvider.select((s) => s.sending));
@@ -477,7 +738,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
             child: Row(
               children: [
                 IconButton(
-                  tooltip: '选择图片',
+                  tooltip: context.l10n.pickImage,
                   icon: _pickingImage
                       ? const SizedBox(
                           width: 18,
@@ -487,8 +748,9 @@ class _ChatViewState extends ConsumerState<ChatView> {
                       : const Icon(Icons.add_photo_alternate_outlined),
                   onPressed: _pickingImage ? null : () => _pickImage(context),
                 ),
+                _recordButton(context, cs, contact),
                 IconButton(
-                  tooltip: '收起',
+                  tooltip: context.l10n.collapse,
                   icon: const Icon(Icons.keyboard_hide_outlined),
                   onPressed: () {
                     _smallCtrl.text = _bigCtrl.text;
@@ -497,7 +759,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
                 ),
                 Expanded(
                   child: Text(
-                    '编辑（字数 ${_bigCtrl.text.characters.length}）',
+                    context.l10n.editorCount(_bigCtrl.text.characters.length),
                     style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
                   ),
                 ),
@@ -507,15 +769,17 @@ class _ChatViewState extends ConsumerState<ChatView> {
                       ? const SizedBox(
                           width: 14,
                           height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2))
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
                       : const Icon(Icons.send),
-                  label: const Text('发送'),
+                  label: Text(context.l10n.send),
                 ),
               ],
             ),
           ),
         ),
-        if (_pendingImage != null) _pendingPreview(cs),
+        if (_recording) _recordingProgress(cs),
+        if (_pendingImage != null || _pendingAudio != null) _pendingPreview(cs),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.all(8),
@@ -529,7 +793,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
               keyboardType: TextInputType.multiline,
               textInputAction: TextInputAction.newline,
               decoration: InputDecoration(
-                hintText: '在这里写下你的想法...',
+                hintText: context.l10n.editorHint,
                 filled: true,
                 fillColor: cs.surface,
                 border: OutlineInputBorder(
@@ -548,7 +812,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '提示：长篇内容编辑，回车换行',
+                context.l10n.longEditorTip,
                 style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
               ),
             ),
@@ -561,7 +825,8 @@ class _ChatViewState extends ConsumerState<ChatView> {
   Future<void> _send(String text) async {
     final trimmed = text.trim();
     final pending = _pendingImage;
-    if (trimmed.isEmpty && pending == null) return;
+    final pendingAudio = _pendingAudio;
+    if (trimmed.isEmpty && pending == null && pendingAudio == null) return;
     final notifier = ref.read(appNotifierProvider.notifier);
     final activeContact = ref
         .read(appNotifierProvider)
@@ -575,6 +840,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
     setState(() {
       _editing = false;
       _pendingImage = null;
+      _pendingAudio = null;
     });
     FocusScope.of(context).unfocus();
     ImageInput? imageInput;
@@ -587,10 +853,28 @@ class _ChatViewState extends ConsumerState<ChatView> {
       );
       imageInput = ImageInput(pending.dataUrl, fname);
     }
-    await notifier.sendMessage(trimmed, imageInput);
+    final audioInput = pendingAudio == null
+        ? null
+        : AudioInput(
+            path: pendingAudio.path,
+            filename: pendingAudio.filename,
+            durationMs: pendingAudio.durationMs,
+          );
+    notifier.sendMessage(trimmed, imageInput, audioInput);
+    _scrollToBottom(animated: false);
   }
 
   void _showPreview(BuildContext context, Contact contact, Message m) {
+    final cs = Theme.of(context).colorScheme;
+    final textColor = cs.onSurface;
+    final subtleBg = cs.onSurface.withValues(alpha: 0.08);
+    final subtleBorder = cs.onSurface.withValues(alpha: 0.24);
+    final mono = TextStyle(
+      color: textColor,
+      fontSize: 13,
+      height: 1.45,
+      backgroundColor: subtleBg,
+    );
     showDialog(
       context: context,
       builder: (_) => Dialog(
@@ -601,19 +885,75 @@ class _ChatViewState extends ConsumerState<ChatView> {
           child: Column(
             children: [
               ListTile(
-                title: Text(m.fileName ?? 'Preview'),
+                title: Text(m.fileName ?? context.l10n.preview),
                 trailing: IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(context)),
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
               ),
               const Divider(height: 1),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    SelectableText(m.content,
-                        style: const TextStyle(
-                            fontFamily: 'monospace', fontSize: 12)),
+                    MarkdownBody(
+                      data: m.content,
+                      selectable: true,
+                      styleSheet: MarkdownStyleSheet.fromTheme(
+                        Theme.of(context),
+                      ).copyWith(
+                        p: TextStyle(
+                          color: textColor,
+                          fontSize: 14,
+                          height: 1.45,
+                        ),
+                        h1: TextStyle(
+                          color: textColor,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        h2: TextStyle(
+                          color: textColor,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        h3: TextStyle(
+                          color: textColor,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        strong: TextStyle(
+                          color: textColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        em: TextStyle(
+                          color: textColor,
+                          fontStyle: FontStyle.italic,
+                        ),
+                        a: TextStyle(color: textColor),
+                        code: mono,
+                        codeblockDecoration: BoxDecoration(
+                          color: subtleBg,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        blockquote: TextStyle(
+                          color: textColor,
+                          fontSize: 14,
+                          height: 1.45,
+                        ),
+                        blockquoteDecoration: BoxDecoration(
+                          color: subtleBg,
+                          border: Border(
+                            left: BorderSide(color: subtleBorder, width: 3),
+                          ),
+                        ),
+                        horizontalRuleDecoration: BoxDecoration(
+                          border: Border(
+                            top: BorderSide(color: textColor, width: 0.5),
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -625,7 +965,11 @@ class _ChatViewState extends ConsumerState<ChatView> {
   }
 
   Widget _deleteDialog(
-      BuildContext context, WidgetRef ref, Contact contact, String id) {
+    BuildContext context,
+    WidgetRef ref,
+    Contact contact,
+    String id,
+  ) {
     Future.microtask(() async {
       if (!mounted) return;
       // ignore: use_build_context_synchronously
@@ -633,15 +977,17 @@ class _ChatViewState extends ConsumerState<ChatView> {
         // ignore: use_build_context_synchronously
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('删除该条对话'),
-          content: const Text('确定删除这条消息及其对应的提问吗？'),
+          title: Text(context.l10n.deleteConversation),
+          content: Text(context.l10n.confirmDeleteConversation),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消')),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(context.l10n.cancel),
+            ),
             FilledButton.tonal(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('删除')),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(context.l10n.delete),
+            ),
           ],
         ),
       );
@@ -657,15 +1003,17 @@ class _ChatViewState extends ConsumerState<ChatView> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('清空聊天'),
-        content: const Text('确定清空该笔记的全部发送记录？笔记文件不会被删除。'),
+        title: Text(context.l10n.clearChat),
+        content: Text(context.l10n.confirmClearChat),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(context.l10n.cancel),
+          ),
           FilledButton.tonal(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('清空')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(context.l10n.clearChat),
+          ),
         ],
       ),
     );
@@ -683,6 +1031,7 @@ final Contact _nullContact = Contact(
   hasDirHandle: false,
   isDefault: false,
   createdAt: 0,
+  sortOrder: 0,
   messageCount: 0,
 );
 

@@ -40,7 +40,10 @@ class ImagePickerService {
   static Future<PickedImage?> _fromXFile(XFile xfile) async {
     final bytes = await xfile.readAsBytes();
     final mimeType = xfile.mimeType;
-    final mime = (mimeType != null && mimeType.isNotEmpty) ? mimeType : 'image/png';
+    final mime = _normalizeMime(
+      (mimeType != null && mimeType.isNotEmpty) ? mimeType : null,
+      xfile.name,
+    );
     final dataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
     final filename = xfile.name;
     return PickedImage(dataUrl: dataUrl, filename: filename);
@@ -59,6 +62,14 @@ class ImagePickerService {
       default:
         return 'image/png';
     }
+  }
+
+  static String _normalizeMime(String? rawMime, String filename) {
+    final mime = rawMime?.toLowerCase().trim();
+    if (mime != null && mime.startsWith('image/') && mime != 'image/*') {
+      return mime == 'image/jpg' ? 'image/jpeg' : mime;
+    }
+    return _mimeFromExtension(filename.split('.').last.toLowerCase());
   }
 }
 
