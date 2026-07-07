@@ -130,4 +130,4 @@ lib/
 
 ## License
 
-This project is for personal use only. See [LICENSE](LICENSE) if applicable.
+ [LICENSE](LICENSE)
