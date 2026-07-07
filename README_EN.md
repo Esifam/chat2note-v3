@@ -1,7 +1,7 @@
 # chat2note
 
 <p align="center">
-  <img src="assets/branding/chat2notes_icon_1024.png" width="128" height="128" alt="chat2note icon" />
+  <img src="flutter_app/assets/branding/chat2notes_icon_1024.png" width="128" height="128" alt="chat2note icon" />
 </p>
 
 <p align="center">
