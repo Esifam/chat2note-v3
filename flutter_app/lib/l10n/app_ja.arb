@@ -107,7 +107,7 @@
   "apply": "適用",
   "about": "情報",
   "flutterVersion": "Chat2note · by · Flutter 3.44",
-  "downloadSite": "Github release",
+  "downloadSite": "Latest release",
   "downloadSiteBody": "https://github.com/Esifam/chat2note-v3/releases",
   "permissionInfo": "権限について",
   "permissionInfoBody": "選択したフォルダへ書き込むにはすべてのファイルへのアクセスが必要です",

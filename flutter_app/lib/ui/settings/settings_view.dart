@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../domain/default_settings.dart';
 import '../../l10n/l10n.dart';
@@ -605,6 +606,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               leading: const Icon(Icons.download_outlined),
               title: Text(l10n.downloadSite),
               subtitle: Text(l10n.downloadSiteBody),
+              onTap: () async {
+                final url = Uri.parse(l10n.downloadSiteBody);
+                if (await canLaunchUrl(url)) {
+                  await launchUrl(url, mode: LaunchMode.externalApplication);
+                }
+              },
             ),
             ListTile(
               leading: const Icon(Icons.security_outlined),
