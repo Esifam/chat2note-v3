@@ -733,12 +733,19 @@ class AppNotifier extends StateNotifier<AppState> {
     );
     if (msg.role != MessageRole.assistant || msg.content.isEmpty) return;
 
-    final filename = msg.fileName ?? buildMdFilenameFromTitle(msg.content);
+    final content = _withSystemDateTimeFields(msg.content);
+    final contentChanged = content != msg.content;
+    final updatedMsg = contentChanged ? msg.copyWith(content: content) : msg;
+    if (contentChanged) {
+      await db.putMessage(updatedMsg);
+      _patchAi(contactId, msg.id, updatedMsg);
+    }
+    final filename = updatedMsg.fileName ?? buildMdFilenameFromTitle(content);
     await _trySaveMd(
       contact,
       filename,
-      msg.content,
-      msg,
+      content,
+      updatedMsg,
       originalUserText: _previousUserText(msgs, msg.id),
     );
   }
@@ -873,13 +880,14 @@ class AppNotifier extends StateNotifier<AppState> {
       if (trimmed.isEmpty) {
         throw ApiException(_stateText(settings.locale, 'emptyAi'));
       }
+      final noteContent = _withSystemDateTimeFields(trimmed);
 
       final filename = replaceExtension(
-        buildMdFilenameFromTitle(trimmed),
+        buildMdFilenameFromTitle(noteContent),
         settings.outputExtension,
       );
       final updatedAi = aiMsg.copyWith(
-        content: trimmed,
+        content: noteContent,
         status: MessageStatus.done,
         fileName: filename,
         saved: false,
@@ -891,7 +899,7 @@ class AppNotifier extends StateNotifier<AppState> {
       await _trySaveMd(
         contact,
         filename,
-        trimmed,
+        noteContent,
         updatedAi,
         originalUserText: userMsg.content,
       );
@@ -979,6 +987,58 @@ class AppNotifier extends StateNotifier<AppState> {
         '<pre>$shown</pre>\n\n'
         '</details>';
   }
+
+  String _withSystemDateTimeFields(String content) {
+    final lines = content.split(RegExp(r'\r?\n'));
+    if (lines.isEmpty || lines.first.trim() != '---') return content;
+
+    final end = lines.indexWhere((line) => line.trim() == '---', 1);
+    if (end == -1) return content;
+
+    final now = DateTime.now();
+    final date = _formatDate(now);
+    final time = _formatTime(now);
+    final updated = <String>[];
+    var inserted = false;
+
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0 &&
+          i < end &&
+          RegExp(
+            r'^time\s*:',
+            caseSensitive: false,
+          ).hasMatch(lines[i].trim())) {
+        continue;
+      }
+
+      updated.add(lines[i]);
+      if (i > 0 &&
+          i < end &&
+          RegExp(
+            r'^date\s*:',
+            caseSensitive: false,
+          ).hasMatch(lines[i].trim())) {
+        updated[updated.length - 1] = 'date: $date';
+        updated.add('time: $time');
+        inserted = true;
+      }
+    }
+
+    if (!inserted) {
+      final insertAt = updated.indexWhere((line) => line.trim() == '---', 1);
+      if (insertAt > 0) {
+        updated.insertAll(insertAt, ['date: $date', 'time: $time']);
+      }
+    }
+
+    return updated.join('\n');
+  }
+
+  String _formatDate(DateTime value) =>
+      '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
+
+  String _formatTime(DateTime value) =>
+      '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}:${value.second.toString().padLeft(2, '0')}';
 
   String _escapeHtml(String text) {
     return text
