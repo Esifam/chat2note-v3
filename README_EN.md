@@ -32,7 +32,7 @@
 - 🖼️ **Image Support** — Send images; AI recognizes image content and embeds references in the note
 - 🎙️ **Audio Recording** — Record audio directly in the app; Insert the record into a note; As ASR is typically handled by a separate model, transcribing audio content is not currently supported.
 - 💬 **Chat-Style UI** — A messaging-app-like interaction where each folder is a "contact"; long-press the avatar to edit, long-press the body to reorder
-- 🔗 **Multi API Formats** — Supports both OpenAI and Anthropic API formats, compatible with various third-party services; Built-in optimized support for image request formats for multimodal models such as Minimax-m3 and MIMO-v2.5.
+- 🔗 **Multi API Formats** — Supports both OpenAI and Anthropic API formats, compatible with various third-party services; **Built-in optimized support for image request formats for multimodal models such as Minimax-m3 and MIMO-v2.5.**
 - 🎨 **Custom Output** — Customize system prompt, output file extension, temperature, max tokens, and more
 - 📋 **Config Import/Export** — Import and export all settings as JSON
 - 🌗 **Theme & Font** — Follow system / light / dark theme with adjustable hue and font size
@@ -42,7 +42,17 @@
 
 <!-- Add app screenshots here -->
 
-> 📌 Screenshots coming soon
+- Screenshots
+  <div style="display: flex; overflow-x: auto; gap: 15px; padding: 10px 0; white-space: nowrap; scroll-behavior: smooth;">
+    <img src="screenshots/Screenshot_2026-07-07-18-19-23-097_com.esifam.chat2notes.jpg" width="200" style="border-radius: 8px; object-fit: cover;" />
+    <img src="screenshots/Screenshot_2026-07-07-16-16-01-828_com.esifam.chat2notes.jpg" width="200" style="border-radius: 8px; object-fit: cover;" />
+    <img src="screenshots/Screenshot_2026-07-07-15-20-24-874_com.esifam.chat2notes.jpg" width="200" style="border-radius: 8px; object-fit: cover;" />
+    <img src="screenshots/Screenshot_2026-07-07-16-16-20-378_com.esifam.chat2notes.jpg" width="200" style="border-radius: 8px; object-fit: cover;" />
+  </div>
+
+- View in Obsidian
+ 
+<img src="screenshots/Screenshot_2026-07-07-18-18-47-232_md.obsidian.jpg" alt="Logo" width="200">
 
 ## Installation & Usage
 
@@ -69,6 +79,10 @@
 | **Long-press Body**          | Drag to reorder contacts                                                                    |
 | **Notification Quick Reply** | Trigger AI processing from notification quick reply (background send)                       |
 
+### Default System Prompt
+
+The default system prompt organizes content into Markdown notes with YAML frontmatter containing `title`, `date`, `time` and `tags` fields. You can fully customize this prompt to change the output format. **Note that the app automatically replaces the `date` and `time` fields within the AI-generated YAML frontmatter with the system's actual date and time; if a custom prompt does not use YAML frontmatter or include these specific fields, this feature will not apply.**
+
 ## Configuration
 
 The following parameters can be configured in the Settings page:
@@ -84,10 +98,6 @@ The following parameters can be configured in the Settings page:
 | Max Tokens       | `2048`                      | Maximum output tokens                                                 |
 | System Prompt    | Built-in default              | Customize AI note-organizing rules and format                         |
 | Temperature      | `0.2`                       | Generation temperature                                                |
-
-### Default System Prompt
-
-The default system prompt organizes content into Markdown notes with YAML frontmatter containing `title`, `date`, and `tags` fields, with 2-5 tags appended at the end. You can fully customize this prompt to change the output format.
 
 ## Tech Stack
 
