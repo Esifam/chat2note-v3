@@ -130,4 +130,4 @@ lib/
 
 ## 许可证
 
-本项目仅供个人使用。详见 [LICENSE](LICENSE)（如有）。
+[LICENSE](LICENSE)
