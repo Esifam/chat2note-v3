@@ -120,5 +120,9 @@
   "parseFailed": "Ошибка разбора: {error}",
   "settingsSaved": "Настройки сохранены",
   "connectionSuccess": "Соединение успешно · {message}...",
-  "connectionFailed": "Ошибка соединения: {error}"
+  "connectionFailed": "Ошибка соединения: {error}",
+  "customConfig": "Пользовательская конфигурация",
+  "clearConfig": "Очистить конфигурацию",
+  "boundTo": "Привязано: {name}",
+  "configCleared": "Конфигурация очищена"
 }

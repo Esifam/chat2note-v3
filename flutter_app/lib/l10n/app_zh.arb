@@ -128,5 +128,9 @@
   "connectionSuccess": "连接成功 · {message}...",
   "@connectionSuccess": {"placeholders": {"message": {"type": "String"}}},
   "connectionFailed": "连接失败：{error}",
+  "customConfig": "自定义配置文件",
+  "clearConfig": "清除配置文件",
+  "boundTo": "已绑定：{name}",
+  "configCleared": "已清除配置文件",
   "@connectionFailed": {"placeholders": {"error": {"type": "String"}}}
 }

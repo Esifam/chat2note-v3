@@ -120,5 +120,9 @@
   "parseFailed": "Error de análisis: {error}",
   "settingsSaved": "Ajustes guardados",
   "connectionSuccess": "Conexión correcta · {message}...",
-  "connectionFailed": "Error de conexión: {error}"
+  "connectionFailed": "Error de conexión: {error}",
+  "customConfig": "Configuración personalizada",
+  "clearConfig": "Borrar configuración",
+  "boundTo": "Vinculado: {name}",
+  "configCleared": "Configuración borrada"
 }

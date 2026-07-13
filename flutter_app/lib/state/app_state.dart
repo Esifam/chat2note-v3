@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:uuid/uuid.dart';
 import 'package:file_picker/file_picker.dart';
@@ -277,6 +279,7 @@ class AppNotifier extends StateNotifier<AppState> {
     String? emoji,
     String? color,
     bool makeDefault = false,
+    String? configFilePath,
   }) async {
     final id = const Uuid().v4();
     final isFirst = state.contacts.isEmpty;
@@ -290,6 +293,7 @@ class AppNotifier extends StateNotifier<AppState> {
       color: color ?? _randomHue().toString(),
       fileAddress: display,
       folderPath: folderPath,
+      configFilePath: configFilePath,
       hasDirHandle: true,
       isDefault: isDefault,
       createdAt: DateTime.now().millisecondsSinceEpoch,
@@ -322,6 +326,8 @@ class AppNotifier extends StateNotifier<AppState> {
     required String color,
     required String folderPath,
     required bool makeDefault,
+    String? configFilePath,
+    bool clearConfigFilePath = false,
   }) async {
     final next = <Contact>[];
     Contact? updated;
@@ -335,6 +341,8 @@ class AppNotifier extends StateNotifier<AppState> {
           fileAddress: _displayPath(folderPath),
           hasDirHandle: true,
           isDefault: makeDefault,
+          configFilePath: configFilePath,
+          clearConfigFilePath: clearConfigFilePath,
         );
         next.add(updated);
       } else {
@@ -458,6 +466,43 @@ class AppNotifier extends StateNotifier<AppState> {
     final parts = norm.split('/').where((s) => s.isNotEmpty).toList();
     if (parts.length <= 1) return absPath;
     return parts.sublist(parts.length - 2).join('/');
+  }
+
+  // ---------- config file ----------
+
+  /// Opens a system JSON file picker and associates the selected path with
+  /// [id]'s contact. If the user cancels the call is a no-op.
+  Future<bool> bindConfigFile(String id) async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (result == null || result.files.isEmpty) return false;
+      final path = result.files.first.path;
+      if (path == null) return false;
+      final next = state.contacts.map((c) {
+        if (c.id == id) return c.copyWith(configFilePath: path);
+        return c;
+      }).toList();
+      final updated = next.firstWhere((c) => c.id == id);
+      await db.putContact(updated);
+      state = state.copyWith(contacts: next);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Clears the per-contact config file so the global settings take effect.
+  Future<void> clearConfigFile(String id) async {
+    final next = state.contacts.map((c) {
+      if (c.id == id) return c.copyWith(clearConfigFilePath: true);
+      return c;
+    }).toList();
+    final updated = next.firstWhere((c) => c.id == id);
+    await db.putContact(updated);
+    state = state.copyWith(contacts: next);
   }
 
   // ---------- messages ----------
@@ -1008,6 +1053,43 @@ class AppNotifier extends StateNotifier<AppState> {
 
   // ---------- completion + save ----------
 
+  /// Loads the global [Settings] and overlays any fields declared in the
+  /// contact's per-note config JSON file. Missing keys fall back to global.
+  Future<Settings> _loadMergedSettings(Contact contact) async {
+    final global = state.settings;
+    final path = contact.configFilePath;
+    if (path == null) return global;
+    try {
+      final file = File(path);
+      if (!await file.exists()) return global;
+      final raw = await file.readAsString();
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return Settings(
+        apiKey: (map['apiKey'] as String?) ?? global.apiKey,
+        baseUrl: (map['baseUrl'] as String?) ?? global.baseUrl,
+        model: (map['model'] as String?) ?? global.model,
+        apiFormat: (map['apiFormat'] as String?) ?? global.apiFormat,
+        apiExtraParams:
+            (map['apiExtraParams'] as String?) ?? global.apiExtraParams,
+        outputExtension: normalizeOutputExtension(
+          (map['outputExtension'] as String?) ?? global.outputExtension,
+        ),
+        maxTokens: (map['maxTokens'] as num?)?.toInt() ?? global.maxTokens,
+        systemPrompt:
+            (map['systemPrompt'] as String?) ?? global.systemPrompt,
+        temperature:
+            (map['temperature'] as num?)?.toDouble() ?? global.temperature,
+        theme: (map['theme'] as String?) ?? global.theme,
+        themeHue: (map['themeHue'] as num?)?.toInt() ?? global.themeHue,
+        fontScale:
+            (map['fontScale'] as num?)?.toDouble() ?? global.fontScale,
+        locale: (map['locale'] as String?) ?? global.locale,
+      );
+    } catch (_) {
+      return global;
+    }
+  }
+
   Future<void> _runCompletion({
     required Contact contact,
     required Message userMsg,
@@ -1016,7 +1098,7 @@ class AppNotifier extends StateNotifier<AppState> {
     required String currentText,
     ImageInput? image,
   }) async {
-    final settings = state.settings;
+    final settings = await _loadMergedSettings(contact);
     final cid = contact.id;
     try {
       if (settings.apiKey.isEmpty) {

@@ -120,5 +120,9 @@
   "parseFailed": "解析失敗: {error}",
   "settingsSaved": "設定を保存しました",
   "connectionSuccess": "接続成功 · {message}...",
-  "connectionFailed": "接続失敗: {error}"
+  "connectionFailed": "接続失敗: {error}",
+  "customConfig": "カスタム設定",
+  "clearConfig": "設定をクリア",
+  "boundTo": "バインド済み: {name}",
+  "configCleared": "設定をクリアしました"
 }

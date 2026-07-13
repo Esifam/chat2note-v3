@@ -20,8 +20,10 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
   String _emoji = '';
   int _hue = 150;
   String? _folderPath;
+  String? _configFilePath;
   bool _makeDefault = false;
   bool _pickingFolder = false;
+  bool _pickingConfig = false;
   String? _error;
 
   @override
@@ -33,6 +35,7 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
       _emoji = contact.emoji;
       _hue = int.tryParse(contact.color) ?? 150;
       _folderPath = contact.folderPath;
+      _configFilePath = contact.configFilePath;
       _makeDefault = contact.isDefault;
     } else {
       _emoji = avatarEmojis[DateTime.now().millisecondsSinceEpoch %
@@ -60,6 +63,27 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
       // ignore
     } finally {
       if (mounted) setState(() => _pickingFolder = false);
+    }
+  }
+
+  Future<void> _pickConfigFile() async {
+    if (_pickingConfig) return;
+    setState(() => _pickingConfig = true);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (result != null && result.files.isNotEmpty) {
+        final path = result.files.first.path;
+        if (path != null) {
+          setState(() => _configFilePath = path);
+        }
+      }
+    } catch (e) {
+      // ignore
+    } finally {
+      if (mounted) setState(() => _pickingConfig = false);
     }
   }
 
@@ -226,6 +250,81 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
                   ),
                 ),
               ),
+              const SizedBox(height: 12),
+              InkWell(
+                onTap: _pickingConfig ? null : _pickConfigFile,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _configFilePath == null
+                        ? cs.tertiaryContainer
+                        : cs.secondaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _configFilePath == null
+                          ? cs.outlineVariant
+                          : cs.primary.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.description_outlined,
+                        color: _configFilePath == null
+                            ? cs.onTertiaryContainer
+                            : cs.onSecondaryContainer,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              l10n.customConfig,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: _configFilePath == null
+                                    ? cs.onTertiaryContainer
+                                    : cs.onSecondaryContainer,
+                                fontSize: 13,
+                              ),
+                            ),
+                            if (_configFilePath != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                _configFilePath!.split('/').last,
+                                style: TextStyle(
+                                  color: cs.onSecondaryContainer,
+                                  fontSize: 11,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (_pickingConfig)
+                        const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      if (_configFilePath != null)
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () =>
+                              setState(() => _configFilePath = null),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(height: 8),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -262,6 +361,7 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
                 color: _hue.toString(),
                 folderPath: _folderPath!,
                 makeDefault: _makeDefault,
+                configFilePath: _configFilePath,
               );
               if (context.mounted) {
                 Navigator.pop(context);
@@ -275,6 +375,9 @@ class _AddContactDialogState extends ConsumerState<AddContactDialog> {
                 color: _hue.toString(),
                 folderPath: _folderPath!,
                 makeDefault: _makeDefault,
+                configFilePath: _configFilePath,
+                clearConfigFilePath: _configFilePath == null &&
+                    widget.contact?.configFilePath != null,
               );
               if (context.mounted) Navigator.pop(context);
             }
