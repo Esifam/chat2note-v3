@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../background_send.dart' show isBackgroundIsolate;
 import '../data/database.dart';
 import '../domain/default_settings.dart';
 import '../domain/filename.dart';
@@ -463,9 +464,10 @@ class AppNotifier extends StateNotifier<AppState> {
 
   Future<void> loadMessages(String contactId) async {
     final rawMsgs = db.getMessagesByContact(contactId);
+    final bgWorking = await PermissionService.isBackgroundWorking();
     final msgs = <Message>[];
     for (final msg in rawMsgs) {
-      if (msg.status == MessageStatus.sending) {
+      if (msg.status == MessageStatus.sending && !bgWorking) {
         final interrupted = msg.copyWith(
           status: MessageStatus.error,
           error: _stateText(state.settings.locale, 'taskInterrupted'),
@@ -565,20 +567,44 @@ class AppNotifier extends StateNotifier<AppState> {
     final map = Map<String, List<Message>>.from(state.messagesByContact);
     map[contactId] = newMsgs;
     state = state.copyWith(messagesByContact: map, sending: true);
-    unawaited(db.putMessage(userMsg));
-    unawaited(db.putMessage(aiMsg));
-    unawaited(PermissionService.startKeepAliveService(working: true));
+    await db.putMessage(userMsg);
+    await db.putMessage(aiMsg);
 
-    final completion = _runCompletion(
-      contact: contact,
-      userMsg: userMsg,
-      aiMsg: aiMsg,
-      history: const [],
-      currentText: _textForCompletion(trimmed, audio),
-      image: completionImage,
+    // When running in the background worker isolate, execute the completion
+    // directly (HTTP + file save). When running on the main Activity isolate,
+    // hand the job off to [KeepAliveService]'s background engine so the work
+    // survives the Activity being destroyed.
+    if (isBackgroundIsolate) {
+      unawaited(PermissionService.startKeepAliveService(working: true));
+      final completion = _runCompletion(
+        contact: contact,
+        userMsg: userMsg,
+        aiMsg: aiMsg,
+        history: const [],
+        currentText: _textForCompletion(trimmed, audio),
+        image: completionImage,
+      );
+      unawaited(completion);
+      return completion;
+    }
+
+    // Main isolate: enqueue the job. Completion (HTTP + saveMdNote) happens in
+    // the background engine. The text passed to the engine is the completion
+    // text (audio annotation already applied), so the engine does not need to
+    // know about AudioInput. The aiMsgId lets the engine complete the very
+    // placeholder ai row we just created (instead of creating a duplicate
+    // user/ai pair).
+    //
+    // The image is NOT passed through the queue: its base64 dataUrl can be
+    // several MB and round-tripping it through MethodChannel + SharedPreferences
+    // is unreliable. Instead the background engine reads imagePreview /
+    // imagePath straight from the user message row we just persisted.
+    final completionText = _textForCompletion(trimmed, audio);
+    await PermissionService.enqueueSendJob(
+      contactId: contactId,
+      text: completionText,
+      aiMsgId: aiMsg.id,
     );
-    unawaited(completion);
-    return completion;
   }
 
   Future<void> retryMessage(String messageId) async {
@@ -620,17 +646,93 @@ class AppNotifier extends StateNotifier<AppState> {
         ? ImageInput(retryUserMsg.imagePreview!, retryUserMsg.imagePath!)
         : null;
 
-    unawaited(
-      _runCompletion(
-        contact: contact,
-        userMsg: retryUserMsg,
-        aiMsg: updated,
-        history: const [],
-        currentText: retryUserMsg.content,
-        image: retryImage,
-      ),
+    if (isBackgroundIsolate) {
+      unawaited(
+        _runCompletion(
+          contact: contact,
+          userMsg: retryUserMsg,
+          aiMsg: updated,
+          history: const [],
+          currentText: retryUserMsg.content,
+          image: retryImage,
+        ),
+      );
+      return;
+    }
+
+    // Main isolate: hand the retry off to the background engine. Pass the
+    // ai message id so the engine completes this existing ai row rather than
+    // creating a duplicate pair. As with [sendMessageToContact], the image is
+    // not marshalled through the queue; the engine reads it from the DB.
+    await PermissionService.enqueueSendJob(
+      contactId: contactId,
+      text: retryUserMsg.content,
+      aiMsgId: updated.id,
     );
   }
+
+  /// Run completion against an existing ai message placeholder (created and
+  /// persisted by the main isolate). Used by [BackgroundSendRunner] when a
+  /// job carries [aiMsgId]. Loads the ai row + its preceding user row + the
+  /// contact from the database (the background isolate has its own freshly
+  /// hydrated [AppNotifier]) and delegates to [_runCompletion].
+  Future<void> runCompletionForExistingMessage(
+    String aiMsgId, {
+    required String text,
+  }) async {
+    // The background isolate has its own freshly hydrated AppNotifier with
+    // the same SQLite database, so it can locate the ai placeholder + its
+    // preceding user message + contact by scanning the persisted messages.
+    final contacts = state.contacts;
+    Message? aiMsg;
+    Contact? contact;
+    String? userText;
+    ImageInput? imageInput;
+    for (final c in contacts) {
+      final list = db.getMessagesByContact(c.id);
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id == aiMsgId) {
+          aiMsg = list[i];
+          contact = c;
+          for (var j = i - 1; j >= 0; j--) {
+            if (list[j].role == MessageRole.user) {
+              userText = list[j].content;
+              if (list[j].imagePreview != null && list[j].imagePath != null) {
+                imageInput = ImageInput(
+                  list[j].imagePreview!,
+                  list[j].imagePath!,
+                );
+              }
+              break;
+            }
+          }
+          break;
+        }
+      }
+      if (aiMsg != null) break;
+    }
+    if (aiMsg == null || contact == null) return;
+    final completionText = text.isEmpty ? (userText ?? '') : text;
+    unawaited(PermissionService.startKeepAliveService(working: true));
+    await _runCompletion(
+      contact: contact,
+      userMsg: _dummyUserMsg(contact.id, userText ?? ''),
+      aiMsg: aiMsg,
+      history: const [],
+      currentText: completionText,
+      image: imageInput,
+    );
+  }
+
+  Message _dummyUserMsg(String contactId, String content) => Message(
+        id: '__dummy_${DateTime.now().millisecondsSinceEpoch}',
+        contactId: contactId,
+        role: MessageRole.user,
+        content: content,
+        saved: true,
+        status: MessageStatus.done,
+        createdAt: 0,
+      );
 
   String _textForCompletion(String text, AudioInput? audio) {
     if (audio == null) return text;
@@ -808,6 +910,64 @@ class AppNotifier extends StateNotifier<AppState> {
     state = state.copyWith(clearPendingShare: true);
   }
 
+  /// Called on app resume. Reconciles the in-memory `sending` flag with the
+  /// background engine's actual state: when the background engine has finished
+  /// (or was never started) but the UI still thinks it is sending, clear the
+  /// flag and refresh the active contact's messages so the just-completed AI
+  /// reply shows up immediately.
+  Future<void> refreshOnResume() async {
+    if (!state.sending) {
+      // Nothing pending; still refresh the active contact to surface any
+      // background-completed messages.
+      final cid = state.activeContactId;
+      if (cid != null) await loadMessages(cid);
+      return;
+    }
+    final bgWorking = await PermissionService.isBackgroundWorking();
+    if (bgWorking) {
+      final cid = state.activeContactId;
+      if (cid != null) await loadMessages(cid);
+      return;
+    }
+    // Background finished: clear the flag and refresh.
+    final cid = state.activeContactId;
+    state = state.copyWith(sending: false);
+    if (cid != null) await loadMessages(cid);
+  }
+
+  // ---------- recovery ----------
+
+  /// On app resume / open: re-save the file for any assistant message that
+  /// completed (content present) but whose file did not get saved (e.g. the
+  /// background engine produced the note but the file write failed/never
+  /// happened). This is a safety net so users never need to manually tap
+  /// "re-save" after a background run that didn't persist the file.
+  Future<void> recoverUnsavedOnOpen() async {
+    final all = db.getAllMessages();
+    for (final m in all) {
+      if (m.role != MessageRole.assistant) continue;
+      if (m.status != MessageStatus.done) continue;
+      if (m.content.isEmpty) continue;
+      if (m.saved) continue;
+      Contact? contact;
+      for (final c in state.contacts) {
+        if (c.id == m.contactId) {
+          contact = c;
+          break;
+        }
+      }
+      if (contact == null) continue;
+      if (contact.folderPath == null || contact.folderPath!.isEmpty) continue;
+      await _trySaveMd(
+        contact,
+        m.fileName ?? buildMdFilenameFromTitle(m.content),
+        _withSystemDateTimeFields(m.content),
+        m,
+        originalUserText: '',
+      );
+    }
+  }
+
   // ---------- settings ----------
 
   Future<void> saveSettings(Settings partial) async {
@@ -944,6 +1104,7 @@ class AppNotifier extends StateNotifier<AppState> {
   }) async {
     final cid = contact.id;
     bool saved = false;
+    String? saveError;
     try {
       if (contact.folderPath == null || contact.folderPath!.isEmpty) {
         saved = false;
@@ -956,11 +1117,13 @@ class AppNotifier extends StateNotifier<AppState> {
         saved = true;
       }
     } catch (e) {
-      // ignore: avoid_print
       print('save md failed: $e');
       saved = false;
+      saveError = e.toString();
     }
-    final updated = msg.copyWith(saved: saved);
+    final updated = saved
+        ? msg.copyWith(saved: true, clearError: true)
+        : msg.copyWith(saved: false, error: saveError ?? msg.error);
     await db.putMessage(updated);
     _patchAi(cid, msg.id, updated);
   }

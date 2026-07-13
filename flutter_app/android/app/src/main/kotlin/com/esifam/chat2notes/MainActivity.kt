@@ -51,6 +51,29 @@ class MainActivity : FlutterActivity() {
                         stopService(Intent(this, KeepAliveService::class.java))
                         result.success(null)
                     }
+                    "enqueueSendJob" -> {
+                        val jobJson = call.arguments as? String
+                        if (jobJson == null) {
+                            result.error("bad_args", "job json missing", null)
+                        } else {
+                            // Enqueue in KeepAliveService's shared prefs, then
+                            // start the service (which kicks off the background
+                            // Dart engine) so completion + file save happens off
+                            // the main Activity isolate. This is the main path
+                            // used by the UI to offload completion + file save
+                            // so it survives Activity destruction.
+                            KeepAliveService.writePendingJob(this, jobJson)
+                            val service = Intent(this, KeepAliveService::class.java).apply {
+                                action = KeepAliveService.ACTION_ENQUEUE_SEND
+                                putExtra(KeepAliveService.EXTRA_WORKING, true)
+                            }
+                            ContextCompat.startForegroundService(this, service)
+                            result.success(null)
+                        }
+                    }
+                    "isBackgroundWorking" -> {
+                        result.success(KeepAliveService.isBackgroundWorking(this))
+                    }
                     "getLaunchIntent" -> {
                         result.success(buildLaunchIntentMap())
                     }

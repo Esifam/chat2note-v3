@@ -38,6 +38,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
   Timer? _recordTimer;
   int? _recordStartedAt;
   final _audioRecorder = AudioRecorderService();
+  Timer? _sendingPoll;
   String? _lastContactId;
   int _lastMessageCount = 0;
   bool _userScrolling = false;
@@ -45,6 +46,7 @@ class _ChatViewState extends ConsumerState<ChatView> {
 
   @override
   void dispose() {
+    _sendingPoll?.cancel();
     _smallCtrl.dispose();
     _bigCtrl.dispose();
     _scrollCtrl.dispose();
@@ -77,6 +79,29 @@ class _ChatViewState extends ConsumerState<ChatView> {
     });
   }
 
+  void _updateSendingPoll(bool sending) {
+    if (sending && _sendingPoll == null) {
+      _sendingPoll = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (!mounted) {
+          _sendingPoll?.cancel();
+          _sendingPoll = null;
+          return;
+        }
+        final notifier = ref.read(appNotifierProvider.notifier);
+        final currentSending = ref.read(appNotifierProvider).sending;
+        if (!currentSending) {
+          _sendingPoll?.cancel();
+          _sendingPoll = null;
+          return;
+        }
+        notifier.refreshOnResume();
+      });
+    } else if (!sending && _sendingPoll != null) {
+      _sendingPoll?.cancel();
+      _sendingPoll = null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appNotifierProvider);
@@ -105,6 +130,11 @@ class _ChatViewState extends ConsumerState<ChatView> {
     } else {
       _lastMessageCount = messages.length;
     }
+
+    // While a send is in flight (handled by the background engine), poll the
+    // background's busy state every ~2s so the spinner clears and the freshly
+    // completed AI reply appears even if the app stayed in the foreground.
+    _updateSendingPoll(state.sending);
 
     // Handle inbound share intent: fill composer text + attach image.
     final pending = state.pendingShare;

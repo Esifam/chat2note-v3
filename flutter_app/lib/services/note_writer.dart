@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../background_send.dart' show isBackgroundIsolate;
 import '../domain/filename.dart';
 
 class PermissionService {
@@ -10,6 +11,7 @@ class PermissionService {
 
   /// True if MANAGE_EXTERNAL_STORAGE is granted (or not required on older Android).
   static Future<bool> isAllFilesAccessGranted() async {
+    if (isBackgroundIsolate) return true;
     try {
       final result = await _channel.invokeMethod<bool>(
         'isAllFilesAccessGranted',
@@ -22,6 +24,7 @@ class PermissionService {
 
   /// Opens the system "All files access" settings page for this app.
   static Future<void> openAllFilesAccessSettings() async {
+    if (isBackgroundIsolate) return;
     try {
       await _channel.invokeMethod<void>('openAllFilesAccessSettings');
     } catch (_) {
@@ -31,6 +34,7 @@ class PermissionService {
 
   /// Returns the absolute path to external storage root, e.g. /storage/emulated/0
   static Future<String?> getExternalStoragePath() async {
+    if (isBackgroundIsolate) return null;
     try {
       return await _channel.invokeMethod<String>('getExternalStoragePath');
     } catch (_) {
@@ -39,6 +43,7 @@ class PermissionService {
   }
 
   static Future<void> startKeepAliveService({bool working = false}) async {
+    if (isBackgroundIsolate) return;
     try {
       await _channel.invokeMethod<void>('startKeepAliveService', {
         'working': working,
@@ -49,10 +54,53 @@ class PermissionService {
   }
 
   static Future<void> stopKeepAliveService() async {
+    if (isBackgroundIsolate) return;
     try {
       await _channel.invokeMethod<void>('stopKeepAliveService');
     } catch (_) {
       // ignore
+    }
+  }
+
+  /// Enqueues a send job to [KeepAliveService] for processing by the background
+  /// Flutter engine. The job carries [contactId] and [text]; when [aiMsgId] is
+  /// provided the main isolate has already created and persisted the user +
+  /// ai(sending) messages and the background engine runs completion against
+  /// that existing ai row instead of creating a new pair.
+  ///
+  /// The image is intentionally NOT marshalled here: its base64 dataUrl can be
+  /// several MB and round-tripping it through MethodChannel + SharedPreferences
+  /// is unreliable. The background engine reads the image from the persisted
+  /// user message's `imagePreview` / `imagePath` columns instead.
+  static Future<void> enqueueSendJob({
+    required String contactId,
+    required String text,
+    String? aiMsgId,
+  }) async {
+    if (isBackgroundIsolate) return;
+    final job = <String, dynamic>{
+      if (aiMsgId != null) 'aiMsgId': aiMsgId,
+      'contactId': contactId,
+      'text': text,
+    };
+    try {
+      await _channel.invokeMethod<void>('enqueueSendJob', jsonEncode(job));
+    } catch (e) {
+      // ignore: avoid_print
+      print('enqueueSendJob failed: $e');
+    }
+  }
+
+  /// True when the background send worker is currently processing jobs.
+  /// Used by [AppNotifier.loadMessages] to avoid marking in-flight `sending`
+  /// messages as interrupted.
+  static Future<bool> isBackgroundWorking() async {
+    if (isBackgroundIsolate) return false;
+    try {
+      final result = await _channel.invokeMethod<bool>('isBackgroundWorking');
+      return result ?? false;
+    } catch (_) {
+      return false;
     }
   }
 }

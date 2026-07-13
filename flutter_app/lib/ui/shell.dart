@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -38,7 +40,13 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      ref.read(appNotifierProvider.notifier).checkShareIntent();
+      final notifier = ref.read(appNotifierProvider.notifier);
+      // Reconcile UI sending state + surface background-completed messages.
+      unawaited(notifier.refreshOnResume());
+      notifier.checkShareIntent();
+      // Safety net: re-save files for any assistant messages the background
+      // engine completed but whose files never got persisted.
+      unawaited(notifier.recoverUnsavedOnOpen());
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {

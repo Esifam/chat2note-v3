@@ -20,12 +20,19 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
 import org.json.JSONArray
+import org.json.JSONObject
 
 class KeepAliveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var backgroundEngine: FlutterEngine? = null
     private var backgroundChannel: MethodChannel? = null
+
+    // Mirrors the Dart background runner's _running flag so the foreground
+    // Activity can ask whether an in-flight job may still complete (prevents
+    // loadMessages from mis-marking `sending` messages as interrupted).
+    @Volatile
+    private var bgRunning = false
 
     override fun onCreate() {
         super.onCreate()
@@ -34,17 +41,25 @@ class KeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_NOTIFICATION_SEND) {
+        val action = intent?.action
+        if (action == ACTION_NOTIFICATION_SEND) {
             val reply = RemoteInput.getResultsFromIntent(intent)
                 ?.getCharSequence(KEY_TEXT_REPLY)
                 ?.toString()
                 ?.trim()
             if (!reply.isNullOrEmpty()) {
-                enqueuePendingText(reply)
+                enqueuePendingJob("{\"text\":" + JSONObject.quote(reply) + "}")
                 setWakeLockHeld(true)
                 startForeground(NOTIFICATION_ID, buildNotification(working = true))
                 startBackgroundSendEngine()
             }
+            return START_STICKY
+        }
+
+        if (action == ACTION_ENQUEUE_SEND) {
+            setWakeLockHeld(true)
+            startForeground(NOTIFICATION_ID, buildNotification(working = true))
+            startBackgroundSendEngine()
             return START_STICKY
         }
 
@@ -150,10 +165,33 @@ class KeepAliveService : Service() {
     private fun startBackgroundSendEngine() {
         mainHandler.post {
             val existing = backgroundEngine
-            if (existing != null) {
-                backgroundChannel?.invokeMethod("processQueue", null)
+            val channel = backgroundChannel
+            if (existing != null && channel != null) {
+                channel.invokeMethod("ping", null, object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        channel.invokeMethod("processQueue", null)
+                    }
+
+                    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                        rebuildEngine()
+                    }
+
+                    override fun notImplemented() {
+                        rebuildEngine()
+                    }
+                })
                 return@post
             }
+            rebuildEngine()
+        }
+    }
+
+    private fun rebuildEngine() {
+        mainHandler.post {
+            backgroundChannel?.setMethodCallHandler(null)
+            backgroundChannel = null
+            backgroundEngine?.destroy()
+            backgroundEngine = null
 
             val loader = FlutterInjector.instance().flutterLoader()
             loader.startInitialization(applicationContext)
@@ -167,12 +205,16 @@ class KeepAliveService : Service() {
             )
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "takePendingNotificationTexts" -> {
-                        result.success(takePendingTexts())
+                    "takePendingSendJobs" -> {
+                        result.success(takePendingJobs())
                     }
                     "backgroundSendDone" -> {
                         result.success(null)
                         onBackgroundSendDone()
+                    }
+                    "setBgRunning" -> {
+                        bgRunning = (call.arguments as? Boolean) ?: false
+                        result.success(null)
                     }
                     else -> result.notImplemented()
                 }
@@ -190,7 +232,8 @@ class KeepAliveService : Service() {
 
     private fun onBackgroundSendDone() {
         mainHandler.post {
-            if (hasPendingTexts()) {
+            bgRunning = false
+            if (hasPendingJobs()) {
                 setWakeLockHeld(true)
                 startForeground(NOTIFICATION_ID, buildNotification(working = true))
                 backgroundChannel?.invokeMethod("processQueue", null)
@@ -201,39 +244,59 @@ class KeepAliveService : Service() {
         }
     }
 
-    private fun enqueuePendingText(text: String) {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val array = JSONArray(prefs.getString(PREFS_PENDING_TEXTS, "[]") ?: "[]")
-        array.put(text)
-        prefs.edit().putString(PREFS_PENDING_TEXTS, array.toString()).apply()
+    /// Enqueues a job JSON string (legacy text entries still accepted).
+    fun enqueuePendingJob(jobJson: String) {
+        writePendingJob(applicationContext, jobJson)
     }
 
-    private fun takePendingTexts(): List<String> {
+    private fun takePendingJobs(): List<String> {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val array = JSONArray(prefs.getString(PREFS_PENDING_TEXTS, "[]") ?: "[]")
-        prefs.edit().putString(PREFS_PENDING_TEXTS, "[]").apply()
+        val raw = prefs.getString(PREFS_PENDING_JOBS, "[]") ?: "[]"
+        prefs.edit().putString(PREFS_PENDING_JOBS, "[]").apply()
+        val array = JSONArray(raw)
         val out = mutableListOf<String>()
         for (i in 0 until array.length()) {
-            val text = array.optString(i).trim()
-            if (text.isNotEmpty()) out.add(text)
+            val entry = array.optString(i).trim()
+            if (entry.isNotEmpty()) out.add(entry)
         }
+        bgRunning = true
         return out
     }
 
-    private fun hasPendingTexts(): Boolean {
+    private fun hasPendingJobs(): Boolean {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val array = JSONArray(prefs.getString(PREFS_PENDING_TEXTS, "[]") ?: "[]")
+        val array = JSONArray(prefs.getString(PREFS_PENDING_JOBS, "[]") ?: "[]")
         return array.length() > 0
     }
 
+    fun isBackgroundWorking(): Boolean = bgRunning || hasPendingJobs()
+
+    /// Static helpers used by [MainActivity] (and other components) to enqueue
+    /// a job and kick off the background engine without instantiating a
+    /// component instance manually.
     companion object {
         const val CHANNEL_ID = "chat2note_keep_alive"
         const val NOTIFICATION_ID = 1001
         const val ACTION_NOTIFICATION_SEND = "com.esifam.chat2notes.NOTIFICATION_SEND"
+        const val ACTION_ENQUEUE_SEND = "com.esifam.chat2notes.ENQUEUE_SEND"
         const val KEY_TEXT_REPLY = "chat2note_text_reply"
         const val EXTRA_WORKING = "chat2note_working"
+        const val EXTRA_JOB_JSON = "chat2note_job_json"
         private const val BACKGROUND_CHANNEL = "com.esifam.chat2notes/background"
         private const val PREFS_NAME = "chat2note_background_send"
-        private const val PREFS_PENDING_TEXTS = "pending_texts"
+        private const val PREFS_PENDING_JOBS = "pending_jobs"
+
+        fun writePendingJob(context: Context, jobJson: String) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val array = JSONArray(prefs.getString(PREFS_PENDING_JOBS, "[]") ?: "[]")
+            array.put(jobJson)
+            prefs.edit().putString(PREFS_PENDING_JOBS, array.toString()).apply()
+        }
+
+        fun isBackgroundWorking(context: Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val array = JSONArray(prefs.getString(PREFS_PENDING_JOBS, "[]") ?: "[]")
+            return array.length() > 0
+        }
     }
 }
