@@ -562,6 +562,12 @@ abstract class AppLocalizations {
   /// **'发生错误'**
   String get errorOccurred;
 
+  /// No description provided for @waitingForResponse.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在等待回传'**
+  String get waitingForResponse;
+
   /// No description provided for @settings.
   ///
   /// In zh, this message translates to:

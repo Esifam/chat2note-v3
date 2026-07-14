@@ -57,7 +57,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     final l10n = context.l10n;
 
     final content = m.status == MessageStatus.sending
-        ? _typing(cs)
+        ? _typing(cs, l10n.waitingForResponse)
         : (m.content.isEmpty && m.status == MessageStatus.error)
         ? Text(m.error ?? l10n.errorOccurred, style: TextStyle(color: cs.error))
         : _messageContent(context, m, fg, selectionColor);
@@ -127,15 +127,19 @@ class _MessageBubbleState extends State<MessageBubble> {
     );
   }
 
-  Widget _typing(ColorScheme cs) {
+  Widget _typing(ColorScheme cs, String label) {
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: List.generate(3, (i) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: _Dot(delay: i * 200),
-        );
-      }),
+      children: [
+        Text(label),
+        const SizedBox(width: 6),
+        ...List.generate(3, (i) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: _Dot(delay: i * 200),
+          );
+        }),
+      ],
     );
   }
 

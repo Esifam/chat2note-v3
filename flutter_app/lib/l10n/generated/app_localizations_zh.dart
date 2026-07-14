@@ -245,6 +245,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorOccurred => '发生错误';
 
   @override
+  String get waitingForResponse => '正在等待回传';
+
+  @override
   String get settings => '设置';
 
   @override

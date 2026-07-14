@@ -76,6 +76,7 @@
   "resave": "再保存",
   "retry": "再試行",
   "errorOccurred": "エラーが発生しました",
+  "waitingForResponse": "応答を待っています",
   "settings": "設定",
   "language": "言語",
   "languageSystem": "システムに従う",

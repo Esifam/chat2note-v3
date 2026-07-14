@@ -245,6 +245,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get errorOccurred => 'エラーが発生しました';
 
   @override
+  String get waitingForResponse => '応答を待っています';
+
+  @override
   String get settings => '設定';
 
   @override

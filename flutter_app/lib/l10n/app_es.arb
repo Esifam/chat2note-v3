@@ -76,6 +76,7 @@
   "resave": "Guardar de nuevo",
   "retry": "Reintentar",
   "errorOccurred": "Ha ocurrido un error",
+  "waitingForResponse": "Esperando respuesta",
   "settings": "Ajustes",
   "language": "Idioma",
   "languageSystem": "Sistema",

@@ -77,9 +77,7 @@ class BackgroundSendRunner {
                 job.aiMsgId!,
                 text: job.text,
               );
-            } catch (e) {
-              debugPrint('background complete job failed: $e');
-            }
+            } catch (_) {}
             continue;
           }
           final contactId =
@@ -87,13 +85,10 @@ class BackgroundSendRunner {
           if (contactId == null) break;
           try {
             await notifier.sendMessageToContact(contactId, job.text);
-          } catch (e) {
-            debugPrint('background send job failed: $e');
-          }
+          } catch (_) {}
         }
       }
-    } catch (e) {
-      debugPrint('background send failed: $e');
+    } catch (_) {
     } finally {
       db?.close();
       _running = false;

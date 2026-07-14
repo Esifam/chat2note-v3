@@ -252,6 +252,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get errorOccurred => 'Une erreur est survenue';
 
   @override
+  String get waitingForResponse => 'En attente de la réponse';
+
+  @override
   String get settings => 'Réglages';
 
   @override

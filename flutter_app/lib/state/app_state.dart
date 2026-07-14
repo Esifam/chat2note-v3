@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:uuid/uuid.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../background_send.dart' show isBackgroundIsolate;
@@ -179,7 +180,6 @@ class AppNotifier extends StateNotifier<AppState> {
       await _checkShareIntent();
     } catch (e) {
       // ignore: avoid_print
-      print('hydrate failed: $e');
       state = state.copyWith(hydrated: true);
     }
   }
@@ -572,11 +572,9 @@ class AppNotifier extends StateNotifier<AppState> {
           folderPath: attachFolderPath,
           dataUrl: image.dataUrl,
           filename: image.filename,
-        ).catchError((e) {
-          // ignore: avoid_print
-          print('save image failed: $e');
-          return '';
-        }),
+        ).then((path) {
+          debugPrint('[文件保存] $path');
+        }).catchError((_) {}),
       );
     }
     final audioPath = audio?.relativePath;
@@ -1104,6 +1102,7 @@ class AppNotifier extends StateNotifier<AppState> {
       if (settings.apiKey.isEmpty) {
         throw ApiException(_stateText(settings.locale, 'apiMissingFull'));
       }
+      debugPrint('[发送] ${settings.apiFormat} 请求，模型：${settings.model}');
       final content = await callOpenAIClient(
         systemPrompt: settings.systemPrompt,
         message: currentText,
@@ -1118,6 +1117,7 @@ class AppNotifier extends StateNotifier<AppState> {
         locale: settings.locale,
         image: image,
       );
+      debugPrint('[接收] ${content.length} 个字符');
       final trimmed = content.trim();
       if (trimmed.isEmpty) {
         throw ApiException(_stateText(settings.locale, 'emptyAi'));
@@ -1128,6 +1128,7 @@ class AppNotifier extends StateNotifier<AppState> {
         buildMdFilenameFromTitle(noteContent),
         settings.outputExtension,
       );
+      debugPrint('[文件生成] $filename');
       final updatedAi = aiMsg.copyWith(
         content: noteContent,
         status: MessageStatus.done,
@@ -1191,15 +1192,15 @@ class AppNotifier extends StateNotifier<AppState> {
       if (contact.folderPath == null || contact.folderPath!.isEmpty) {
         saved = false;
       } else {
-        await NoteWriter.saveMdNote(
+        final path = await NoteWriter.saveMdNote(
           folderPath: contact.folderPath!,
           filename: filename,
           content: _withOriginalUserDetails(content, originalUserText ?? ''),
         );
+        debugPrint('[文件保存] $path');
         saved = true;
       }
     } catch (e) {
-      print('save md failed: $e');
       saved = false;
       saveError = e.toString();
     }

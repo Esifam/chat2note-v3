@@ -80,6 +80,7 @@
   "resave": "重存",
   "retry": "重试",
   "errorOccurred": "发生错误",
+  "waitingForResponse": "正在等待回传",
   "settings": "设置",
   "language": "语言",
   "languageSystem": "系统",

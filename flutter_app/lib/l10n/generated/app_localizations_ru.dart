@@ -250,6 +250,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get errorOccurred => 'Произошла ошибка';
 
   @override
+  String get waitingForResponse => 'Ожидание ответа';
+
+  @override
   String get settings => 'Настройки';
 
   @override

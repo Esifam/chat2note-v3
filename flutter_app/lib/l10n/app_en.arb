@@ -76,6 +76,7 @@
   "resave": "Resave",
   "retry": "Retry",
   "errorOccurred": "An error occurred",
+  "waitingForResponse": "Waiting for response",
   "settings": "Settings",
   "language": "Language",
   "languageSystem": "System",

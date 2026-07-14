@@ -76,6 +76,7 @@
   "resave": "Сохранить снова",
   "retry": "Повторить",
   "errorOccurred": "Произошла ошибка",
+  "waitingForResponse": "Ожидание ответа",
   "settings": "Настройки",
   "language": "Язык",
   "languageSystem": "Как в системе",

@@ -249,6 +249,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorOccurred => 'An error occurred';
 
   @override
+  String get waitingForResponse => 'Waiting for response';
+
+  @override
   String get settings => 'Settings';
 
   @override
