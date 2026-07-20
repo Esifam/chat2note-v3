@@ -7,7 +7,7 @@ import 'l10n/generated/app_localizations.dart';
 import 'state/providers.dart';
 import 'ui/shell.dart';
 
-const String version = '1.0.3';
+const String version = '1.1.0';
 
 @pragma('vm:entry-point')
 Future<void> backgroundSendMain() => runBackgroundSendWorker();
