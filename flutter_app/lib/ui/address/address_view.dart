@@ -241,6 +241,32 @@ class _AddressViewState extends ConsumerState<AddressView> {
                                                     .l10n.selectionCanceled)),
                                       );
                                     }
+                                  } else if (v == 'config') {
+                                    await notifier.bindConfigFile(c.id);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(context.l10n.boundTo(
+                                            c.configFilePath
+                                                    ?.split('/')
+                                                    .last ??
+                                                '',
+                                          )),
+                                        ),
+                                      );
+                                    }
+                                  } else if (v == 'clearConfig') {
+                                    await notifier.clearConfigFile(c.id);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                              context.l10n.configCleared),
+                                        ),
+                                      );
+                                    }
                                   }
                                 },
                                 itemBuilder: (_) => [
@@ -250,6 +276,13 @@ class _AddressViewState extends ConsumerState<AddressView> {
                                   PopupMenuItem(
                                       value: 'rebind',
                                       child: Text(l10n.rebindFolder)),
+                                  PopupMenuItem(
+                                      value: 'config',
+                                      child: Text(l10n.customConfig)),
+                                  if (c.configFilePath != null)
+                                    PopupMenuItem(
+                                        value: 'clearConfig',
+                                        child: Text(l10n.clearConfig)),
                                   PopupMenuItem(
                                       value: 'delete',
                                       child: Text(l10n.deleteNote)),

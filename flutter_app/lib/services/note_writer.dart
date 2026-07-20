@@ -79,16 +79,13 @@ class PermissionService {
   }) async {
     if (isBackgroundIsolate) return;
     final job = <String, dynamic>{
-      if (aiMsgId != null) 'aiMsgId': aiMsgId,
+      'aiMsgId': ?aiMsgId,
       'contactId': contactId,
       'text': text,
     };
     try {
       await _channel.invokeMethod<void>('enqueueSendJob', jsonEncode(job));
-    } catch (e) {
-      // ignore: avoid_print
-      print('enqueueSendJob failed: $e');
-    }
+    } catch (_) {}
   }
 
   /// True when the background send worker is currently processing jobs.

@@ -291,30 +291,27 @@ Future<String> _callAnthropic({
 
 Map<String, dynamic> _toAnthropicMessage(dynamic raw) {
   final msg = raw as Map<String, dynamic>;
-  final content = msg['content'];
+  final content = _asContentParts(msg['content']);
   return {
     'role': msg['role'],
-    'content': content is List
-        ? content.map((part) {
-            final map = Map<String, dynamic>.from(part as Map);
-            if (map['type'] == 'image_url') {
-              final url = (map['image_url'] as Map)['url'] as String;
-              final comma = url.indexOf(',');
-              final mime =
-                  RegExp(r'data:(.*?);').firstMatch(url)?.group(1) ??
-                  'image/png';
-              return {
-                'type': 'image',
-                'source': {
-                  'type': 'base64',
-                  'media_type': mime,
-                  'data': comma >= 0 ? url.substring(comma + 1) : url,
-                },
-              };
-            }
-            return map;
-          }).toList()
-        : content,
+    'content': content.map((part) {
+      final map = Map<String, dynamic>.from(part as Map);
+      if (map['type'] == 'image_url') {
+        final url = (map['image_url'] as Map)['url'] as String;
+        final comma = url.indexOf(',');
+        final mime =
+            RegExp(r'data:(.*?);').firstMatch(url)?.group(1) ?? 'image/png';
+        return {
+          'type': 'image',
+          'source': {
+            'type': 'base64',
+            'media_type': mime,
+            'data': comma >= 0 ? url.substring(comma + 1) : url,
+          },
+        };
+      }
+      return map;
+    }).toList(),
   };
 }
 

@@ -76,6 +76,7 @@
   "resave": "再保存",
   "retry": "再試行",
   "errorOccurred": "エラーが発生しました",
+  "waitingForResponse": "応答を待っています",
   "settings": "設定",
   "language": "言語",
   "languageSystem": "システムに従う",
@@ -120,5 +121,9 @@
   "parseFailed": "解析失敗: {error}",
   "settingsSaved": "設定を保存しました",
   "connectionSuccess": "接続成功 · {message}...",
-  "connectionFailed": "接続失敗: {error}"
+  "connectionFailed": "接続失敗: {error}",
+  "customConfig": "カスタム設定",
+  "clearConfig": "設定をクリア",
+  "boundTo": "バインド済み: {name}",
+  "configCleared": "設定をクリアしました"
 }

@@ -76,6 +76,7 @@
   "resave": "Resave",
   "retry": "Retry",
   "errorOccurred": "An error occurred",
+  "waitingForResponse": "Waiting for response",
   "settings": "Settings",
   "language": "Language",
   "languageSystem": "System",
@@ -120,5 +121,10 @@
   "parseFailed": "Parse failed: {error}",
   "settingsSaved": "Settings saved",
   "connectionSuccess": "Connection succeeded · {message}...",
-  "connectionFailed": "Connection failed: {error}"
+  "connectionFailed": "Connection failed: {error}",
+  "customConfig": "Custom Config",
+  "clearConfig": "Clear Config",
+  "boundTo": "Bound: {name}",
+  "@boundTo": {"placeholders": {"name": {"type": "Object"}}},
+  "configCleared": "Config cleared"
 }

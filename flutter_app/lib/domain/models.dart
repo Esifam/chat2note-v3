@@ -5,6 +5,7 @@ class Contact {
   final String color;
   final String fileAddress;
   final String? folderPath;
+  final String? configFilePath;
   final bool hasDirHandle;
   final bool isDefault;
   final int createdAt;
@@ -20,6 +21,7 @@ class Contact {
     required this.color,
     required this.fileAddress,
     this.folderPath,
+    this.configFilePath,
     required this.hasDirHandle,
     required this.isDefault,
     required this.createdAt,
@@ -37,6 +39,8 @@ class Contact {
     String? fileAddress,
     String? folderPath,
     bool clearFolderPath = false,
+    String? configFilePath,
+    bool clearConfigFilePath = false,
     bool? hasDirHandle,
     bool? isDefault,
     int? createdAt,
@@ -53,6 +57,8 @@ class Contact {
       color: color ?? this.color,
       fileAddress: fileAddress ?? this.fileAddress,
       folderPath: clearFolderPath ? null : folderPath ?? this.folderPath,
+      configFilePath:
+          clearConfigFilePath ? null : configFilePath ?? this.configFilePath,
       hasDirHandle: hasDirHandle ?? this.hasDirHandle,
       isDefault: isDefault ?? this.isDefault,
       createdAt: createdAt ?? this.createdAt,

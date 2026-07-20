@@ -228,6 +228,24 @@ class _ChatViewState extends ConsumerState<ChatView> {
                       ),
                     );
                   }
+                } else if (v == 'config') {
+                  await notifier.bindConfigFile(contact.id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(context.l10n.boundTo(
+                          contact.configFilePath?.split('/').last ?? '',
+                        )),
+                      ),
+                    );
+                  }
+                } else if (v == 'clearConfig') {
+                  await notifier.clearConfigFile(contact.id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(context.l10n.configCleared)),
+                    );
+                  }
                 }
               },
               itemBuilder: (_) => [
@@ -236,6 +254,15 @@ class _ChatViewState extends ConsumerState<ChatView> {
                   value: 'rebind',
                   child: Text(context.l10n.rebindFolder),
                 ),
+                PopupMenuItem(
+                  value: 'config',
+                  child: Text(context.l10n.customConfig),
+                ),
+                if (contact.configFilePath != null)
+                  PopupMenuItem(
+                    value: 'clearConfig',
+                    child: Text(context.l10n.clearConfig),
+                  ),
               ],
             ),
           ],

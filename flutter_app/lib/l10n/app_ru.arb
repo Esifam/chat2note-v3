@@ -76,6 +76,7 @@
   "resave": "Сохранить снова",
   "retry": "Повторить",
   "errorOccurred": "Произошла ошибка",
+  "waitingForResponse": "Ожидание ответа",
   "settings": "Настройки",
   "language": "Язык",
   "languageSystem": "Как в системе",
@@ -120,5 +121,9 @@
   "parseFailed": "Ошибка разбора: {error}",
   "settingsSaved": "Настройки сохранены",
   "connectionSuccess": "Соединение успешно · {message}...",
-  "connectionFailed": "Ошибка соединения: {error}"
+  "connectionFailed": "Ошибка соединения: {error}",
+  "customConfig": "Пользовательская конфигурация",
+  "clearConfig": "Очистить конфигурацию",
+  "boundTo": "Привязано: {name}",
+  "configCleared": "Конфигурация очищена"
 }

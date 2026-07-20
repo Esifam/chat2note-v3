@@ -29,6 +29,7 @@ class DatabaseService {
         color TEXT NOT NULL,
         file_address TEXT NOT NULL,
         folder_path TEXT,
+        config_file_path TEXT,
         has_dir_handle INTEGER NOT NULL DEFAULT 0,
         is_default INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
@@ -59,6 +60,9 @@ class DatabaseService {
           rows[i]['id'] as String,
         ]);
       }
+    }
+    if (!cols.contains('config_file_path')) {
+      db.execute('ALTER TABLE contacts ADD COLUMN config_file_path TEXT');
     }
     db.execute('''
       CREATE TABLE IF NOT EXISTS messages (
@@ -115,16 +119,17 @@ class DatabaseService {
     _db.execute(
       '''
       INSERT INTO contacts (
-        id, name, emoji, color, file_address, folder_path, has_dir_handle,
-        is_default, created_at, last_message, last_message_at,
+        id, name, emoji, color, file_address, folder_path, config_file_path,
+        has_dir_handle, is_default, created_at, last_message, last_message_at,
         message_count, sort_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name=excluded.name,
         emoji=excluded.emoji,
         color=excluded.color,
         file_address=excluded.file_address,
         folder_path=excluded.folder_path,
+        config_file_path=excluded.config_file_path,
         has_dir_handle=excluded.has_dir_handle,
         is_default=excluded.is_default,
         created_at=excluded.created_at,
@@ -140,6 +145,7 @@ class DatabaseService {
         c.color,
         c.fileAddress,
         c.folderPath,
+        c.configFilePath,
         c.hasDirHandle ? 1 : 0,
         c.isDefault ? 1 : 0,
         c.createdAt,
@@ -255,6 +261,7 @@ class DatabaseService {
       color: r['color'] as String,
       fileAddress: r['file_address'] as String,
       folderPath: r['folder_path'] as String?,
+      configFilePath: r['config_file_path'] as String?,
       hasDirHandle: (r['has_dir_handle'] as int) == 1,
       isDefault: (r['is_default'] as int) == 1,
       createdAt: r['created_at'] as int,

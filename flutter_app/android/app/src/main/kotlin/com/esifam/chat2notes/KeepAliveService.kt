@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,6 +25,7 @@ import org.json.JSONObject
 
 class KeepAliveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var backgroundEngine: FlutterEngine? = null
     private var backgroundChannel: MethodChannel? = null
@@ -36,6 +38,7 @@ class KeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         ensureChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
     }
@@ -49,30 +52,32 @@ class KeepAliveService : Service() {
                 ?.trim()
             if (!reply.isNullOrEmpty()) {
                 enqueuePendingJob("{\"text\":" + JSONObject.quote(reply) + "}")
-                setWakeLockHeld(true)
+                setBackgroundWorkResourcesHeld(true)
                 startForeground(NOTIFICATION_ID, buildNotification(working = true))
                 startBackgroundSendEngine()
             }
-            return START_STICKY
+            return START_REDELIVER_INTENT
         }
 
         if (action == ACTION_ENQUEUE_SEND) {
-            setWakeLockHeld(true)
+            setBackgroundWorkResourcesHeld(true)
             startForeground(NOTIFICATION_ID, buildNotification(working = true))
             startBackgroundSendEngine()
-            return START_STICKY
+            return START_REDELIVER_INTENT
         }
 
-        val working = intent?.getBooleanExtra(EXTRA_WORKING, false) ?: false
-        setWakeLockHeld(working)
+        val working = (intent?.getBooleanExtra(EXTRA_WORKING, false) ?: false) || hasPendingJobs()
+        setBackgroundWorkResourcesHeld(working)
         startForeground(NOTIFICATION_ID, buildNotification(working))
-        return START_STICKY
+        if (working && hasPendingJobs()) startBackgroundSendEngine()
+        return START_REDELIVER_INTENT
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        setWakeLockHeld(false)
+        if (activeInstance === this) activeInstance = null
+        setBackgroundWorkResourcesHeld(false)
         backgroundChannel?.setMethodCallHandler(null)
         backgroundChannel = null
         backgroundEngine?.destroy()
@@ -80,22 +85,39 @@ class KeepAliveService : Service() {
         super.onDestroy()
     }
 
-    private fun setWakeLockHeld(held: Boolean) {
+    private fun setBackgroundWorkResourcesHeld(held: Boolean) {
         if (held) {
-            if (wakeLock?.isHeld == true) return
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "Chat2note:BackgroundSave",
-            ).apply {
-                setReferenceCounted(false)
-                acquire(30 * 60 * 1000L)
+            if (wakeLock?.isHeld != true) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "Chat2note:BackgroundSave",
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(30 * 60 * 1000L)
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wifiManager.createWifiLock(mode, "Chat2note:BackgroundNetwork").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
             }
         } else {
             wakeLock?.let {
                 if (it.isHeld) it.release()
             }
             wakeLock = null
+            wifiLock?.let {
+                if (it.isHeld) it.release()
+            }
+            wifiLock = null
         }
     }
 
@@ -144,6 +166,7 @@ class KeepAliveService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(openPendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(sendAction)
             .build()
     }
@@ -234,11 +257,11 @@ class KeepAliveService : Service() {
         mainHandler.post {
             bgRunning = false
             if (hasPendingJobs()) {
-                setWakeLockHeld(true)
+                setBackgroundWorkResourcesHeld(true)
                 startForeground(NOTIFICATION_ID, buildNotification(working = true))
                 backgroundChannel?.invokeMethod("processQueue", null)
             } else {
-                setWakeLockHeld(false)
+                setBackgroundWorkResourcesHeld(false)
                 startForeground(NOTIFICATION_ID, buildNotification(working = false))
             }
         }
@@ -285,6 +308,8 @@ class KeepAliveService : Service() {
         private const val BACKGROUND_CHANNEL = "com.esifam.chat2notes/background"
         private const val PREFS_NAME = "chat2note_background_send"
         private const val PREFS_PENDING_JOBS = "pending_jobs"
+        @Volatile
+        private var activeInstance: KeepAliveService? = null
 
         fun writePendingJob(context: Context, jobJson: String) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -294,6 +319,7 @@ class KeepAliveService : Service() {
         }
 
         fun isBackgroundWorking(context: Context): Boolean {
+            if (activeInstance?.isBackgroundWorking() == true) return true
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val array = JSONArray(prefs.getString(PREFS_PENDING_JOBS, "[]") ?: "[]")
             return array.length() > 0

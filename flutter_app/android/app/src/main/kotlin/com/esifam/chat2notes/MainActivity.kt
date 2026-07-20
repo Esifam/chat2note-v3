@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
 import androidx.core.app.ActivityCompat
@@ -23,6 +24,7 @@ class MainActivity : FlutterActivity() {
 
     private val CHANNEL = "com.esifam.chat2notes/native"
     private var methodChannel: MethodChannel? = null
+    private var backgroundExecutionRequestShown = false
 
     private val NOTIFICATION_PERMISSION_REQUEST = 1201
 
@@ -44,6 +46,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "startKeepAliveService" -> {
                         val working = (call.arguments as? Map<*, *>)?.get("working") as? Boolean ?: false
+                        if (working) requestBackgroundExecutionExemption()
                         startKeepAliveService(working)
                         result.success(null)
                     }
@@ -56,6 +59,7 @@ class MainActivity : FlutterActivity() {
                         if (jobJson == null) {
                             result.error("bad_args", "job json missing", null)
                         } else {
+                            requestBackgroundExecutionExemption()
                             // Enqueue in KeepAliveService's shared prefs, then
                             // start the service (which kicks off the background
                             // Dart engine) so completion + file save happens off
@@ -163,6 +167,20 @@ class MainActivity : FlutterActivity() {
             putExtra(KeepAliveService.EXTRA_WORKING, working)
         }
         ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun requestBackgroundExecutionExemption() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || backgroundExecutionRequestShown) return
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (powerManager.isIgnoringBatteryOptimizations(packageName)) return
+        backgroundExecutionRequestShown = true
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            })
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
     }
 
     override fun onRequestPermissionsResult(
